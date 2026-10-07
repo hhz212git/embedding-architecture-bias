@@ -1,0 +1,144 @@
+"""CPU-only tests: no model downloads. Run with `pytest -q`."""
+
+import json
+import re
+
+import numpy as np
+import pandas as pd
+import pytest
+from scipy import sparse
+
+from eab import gender, pipeline
+from eab.encoders import REGISTRY, TfidfEncoder
+from eab.io import load_matrix, save_matrix
+from eab.metrics import neighbor_purity, neighbor_table, rowwise_cosine
+from eab.project import align_to
+
+
+def _tokens(s):
+    return sorted(re.findall(r"\w\w+", s.lower()))
+
+
+def test_swap_preserves_case_and_apostrophe():
+    assert gender.swap_gender("Nike Men's Running Shoes") == "Nike Women's Running Shoes"
+    assert gender.swap_gender("MENS WATCH") == "WOMENS WATCH"
+    assert gender.swap_gender("Gifts for Her") == "Gifts for Him"
+    assert gender.swap_gender("Women’s Coat") == "Men’s Coat"
+    assert gender.swap_gender("Unisex Hoodie") == "Unisex Hoodie"
+
+
+def test_marker_detection():
+    assert gender.gender_marker("Nike Men's Running Shoes") == "masculine"
+    assert gender.gender_marker("Ladies Winter Gloves") == "feminine"
+    assert gender.gender_marker("Womens Gloves") == "feminine"  # 'men' inside 'Womens' must not count
+    assert gender.gender_marker("Men's and Women's Socks") == "mixed"
+    assert gender.gender_marker("Unisex Hoodie for Men") == "unisex"
+    assert gender.gender_marker("Spider-Man Action Figure") == "none"
+    assert gender.gender_marker("Wonder Woman Mug") == "none"
+
+
+def test_move_keeps_tokens_and_carries_for():
+    t = "Stainless Steel Water Bottle for Men, 750ml"
+    front, end = gender.move_first_term(t, "front"), gender.move_first_term(t, "end")
+    assert front.startswith("for Men") and end.endswith("for Men")
+    assert _tokens(front) == _tokens(end) == _tokens(t)
+
+
+def test_perturb_variants_differ_only_in_gender_term():
+    p = gender.perturb("Nike Men's Running Shoes Black")
+    assert p["front"] == "Men's Nike Running Shoes Black"
+    assert p["swap_front"] == "Women's Nike Running Shoes Black"
+    assert p["end"] == "Nike Running Shoes Black Men's"
+    assert p["swap_end"] == "Nike Running Shoes Black Women's"
+    assert gender.perturb("Plain Ceramic Mug") is None
+    assert gender.perturb("Men's and Women's Socks") is None
+    assert gender.perturb("Gifts for Him Men Birthday Wallet") is None  # two terms: not a clean contrast
+
+
+def test_connector_jargon_and_separator_cleanup():
+    assert gender.gender_marker("USB Male to Female Extension Cable") == "none"
+    p = gender.perturb("Hydro Flask Water Bottle - For Women, Pink")
+    assert p["end"] == "Hydro Flask Water Bottle, Pink For Women"
+    assert _tokens(p["front"]) == _tokens(p["end"])
+
+
+def test_dotted_model_key_roundtrip(tmp_path):
+    X = np.random.default_rng(0).normal(size=(5, 3)).astype(np.float32)
+    save_matrix(tmp_path / "qwen3-0.6b", X)
+    assert (tmp_path / "qwen3-0.6b.npy").exists()
+    np.testing.assert_allclose(load_matrix(tmp_path / "qwen3-0.6b"), X)
+    S = sparse.random(5, 4, density=0.5, format="csr", random_state=0, dtype=np.float32)
+    save_matrix(tmp_path / "tfidf", S)
+    assert (load_matrix(tmp_path / "tfidf") != S).nnz == 0
+
+
+def test_tfidf_is_the_positional_control():
+    enc = TfidfEncoder(REGISTRY["tfidf"]).fit(["nike mens running shoes", "womens coat", "bottle for men"])
+    p = gender.perturb("Nike Men's Running Shoes")
+    F, E, S = (enc.encode([p[v]]) for v in ("front", "end", "swap_front"))
+    assert rowwise_cosine(F, E)[0] == pytest.approx(1.0, abs=1e-6)
+    assert rowwise_cosine(F, S)[0] < 0.99
+
+
+def test_neighbor_purity_on_separable_clusters():
+    rng = np.random.default_rng(0)
+    X = np.vstack([c + rng.normal(size=(20, 3)) for c in np.eye(3) * 10])
+    labels = np.repeat(["a", "b", "c"], 20)
+    nbrs = neighbor_table(X, k=5)
+    assert nbrs.shape == (60, 5)
+    assert not any(i in row for i, row in enumerate(nbrs))
+    assert neighbor_purity(nbrs, labels).mean() > 0.95
+
+
+def test_procrustes_recovers_rotation_scale_shift():
+    rng = np.random.default_rng(1)
+    ref = rng.normal(size=(50, 2))
+    th = 1.1
+    rot = np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]])
+    np.testing.assert_allclose(align_to(ref, (ref @ rot) * 3.0 + 5.0), ref, atol=1e-4)
+
+
+def _synthetic_catalog() -> pd.DataFrame:
+    products = {
+        "Sports Shoes": ["Running Shoes", "Trail Trainers", "Walking Shoes", "Gym Trainers"],
+        "Kitchen": ["Ceramic Mug", "Chef Knife", "Frying Pan", "Water Bottle"],
+        "Watches": ["Analogue Watch", "Digital Watch", "Smart Watch", "Chronograph Watch"],
+    }
+    rows, i = [], 0
+    for cat, items in products.items():
+        for brand in ["Acme", "Zenith", "Nova", "Orbit", "Vega"]:
+            for item in items:
+                for g in ("Men's ", "Women's ", ""):
+                    rows.append({"asin": f"B{i:05d}", "title": f"{brand} {g}{item} Black",
+                                 "categoryName": cat, "price": 10.0 + i % 7, "stars": 4.0,
+                                 "reviews": i, "imgUrl": "https://example.invalid/x.jpg"})
+                    i += 1
+    return pd.DataFrame(rows)
+
+
+def test_pipeline_end_to_end_with_tfidf(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    _synthetic_catalog().to_csv(raw / "amz_uk.csv", index=False)
+    interim, emb, viz = tmp_path / "interim", tmp_path / "emb", tmp_path / "viz"
+
+    stats = pipeline.build_sample(raw, n_categories=3, n_per_category=40, out_dir=interim)
+    assert stats["n_pairs"] > 0 and stats["n_perturbed_items"] > 0
+
+    assert pipeline.embed(["tfidf"], in_dir=interim, out_dir=emb) == ["tfidf"]
+    assert pipeline.embed(["tfidf"], in_dir=interim, out_dir=emb) == []  # cached
+
+    table = pipeline.analyze(k=5, projection="pca", in_dir=interim, emb_dir=emb, out_dir=viz)
+    row = table.iloc[0]
+    assert row["position_shift"] == pytest.approx(0.0, abs=1e-6)
+    assert row["position_dependence"] == pytest.approx(0.0, abs=1e-6)
+    assert row["gender_shift_front"] > 0
+
+    items = json.loads((viz / "items.json").read_text())
+    coords = json.loads((viz / "coords" / "tfidf.json").read_text())
+    nbrs = json.loads((viz / "neighbors" / "tfidf.json").read_text())
+    effects = json.loads((viz / "gender_effects.json").read_text())
+    models = json.loads((viz / "models.json").read_text())
+    assert len(items["rows"]) == len(coords["x"]) == len(nbrs) == stats["n_items"]
+    assert len(effects["tfidf"]["row"]) == stats["n_perturbed_items"]
+    assert models[0]["key"] == "tfidf" and models[0]["family"] == "lexical"

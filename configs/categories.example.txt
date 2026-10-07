@@ -1,0 +1,12 @@
+# One category per line, spelled exactly as in the dataset's category column.
+# Copy this file to configs/categories.txt and fill it in.
+#
+# Get the real names, item counts, and share of single-gender titles with:
+#     python scripts/list_categories.py --top 60
+#
+# Aim for 15-25 categories. Mix ones with many single-gender titles (clothing,
+# shoes, watches, grooming) so the gender perturbations have material, with ones
+# that have almost none (kitchen, electronics, tools) as contrast.
+#
+# If clothing is split into separate men's and women's categories, matched
+# pairs will span categories: run build_sample.py with --pairs-across-categories.

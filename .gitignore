@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Notebooks
+.ipynb_checkpoints/
+notebooks/scratch/
+
+# Data lives on Google Drive (see data/README.md). Only viz/data/ is committed.
+data/raw/
+data/interim/
+*.npy
+*.npz
+*.parquet
+*.zip
+
+# OS and editors
+.DS_Store
+.vscode/
+.idea/
+.env
