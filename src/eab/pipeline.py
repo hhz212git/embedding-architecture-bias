@@ -136,6 +136,8 @@ def analyze(k: int = 10, projection: str = "umap", reference: str = "mpnet", see
             coords[key] = align_to(coords[ref], coords[key])
 
     export_bundle(out_dir, sample, REGISTRY, summaries, coords, neighbors, effects)
+    # A second copy next to the data, so a fresh runtime can explore without re-running this stage.
+    export_bundle(in_dir / "viz", sample, REGISTRY, summaries, coords, neighbors, effects)
     table = pd.DataFrame([{"model": key, "family": REGISTRY[key].family,
                            "pooling": REGISTRY[key].pooling, **summaries[key]} for key in keys])
     table.to_csv(in_dir / "summary.csv", index=False)

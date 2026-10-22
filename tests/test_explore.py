@@ -1,0 +1,102 @@
+"""Tests for the explore module's data preparation. CPU-only; Altair not required."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from eab import explore, pipeline
+from eab.data import read_table
+from eab.io import save_matrix
+
+from test_smoke import _synthetic_catalog
+
+
+def _fake_model(sample: pd.DataFrame, perturb: pd.DataFrame, seed: int, swap_effect: float):
+    """Dense embeddings with category structure; swapping the gender word moves an item by swap_effect."""
+    rng = np.random.default_rng(seed)
+    cats = {c: i for i, c in enumerate(sorted(sample["category"].unique()))}
+    dim = 16
+    base = np.zeros((len(sample), dim))
+    base[np.arange(len(sample)), sample["category"].map(cats).to_numpy()] = 3.0
+    base += rng.normal(scale=0.5, size=base.shape)
+    row_of = dict(zip(sample["item_id"], range(len(sample))))
+    P = base[[row_of[i] for i in perturb["item_id"]]].copy()
+    swapped = perturb["variant"].str.startswith("swap").to_numpy()
+    P[swapped] += rng.normal(scale=swap_effect, size=(swapped.sum(), dim))
+    return base, P
+
+
+def _results(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    _synthetic_catalog().to_csv(raw / "amz.csv", index=False)
+    interim, emb = tmp_path / "interim", tmp_path / "interim" / "embeddings"
+    pipeline.build_sample(raw, n_categories=3, n_per_category=40, out_dir=interim)
+    pipeline.embed(["tfidf"], in_dir=interim, out_dir=emb)
+    sample, perturb = read_table(interim / "sample.csv"), read_table(interim / "perturbations.csv")
+    for key, seed, effect in (("mpnet", 1, 0.3), ("qwen3-0.6b", 2, 0.6)):
+        X, P = _fake_model(sample, perturb, seed, effect)
+        save_matrix(emb / key, X)
+        save_matrix(emb / f"{key}__perturb", P)
+    pipeline.analyze(k=5, projection="pca", reference="mpnet", in_dir=interim, emb_dir=emb,
+                     out_dir=tmp_path / "repo_viz")
+    return explore.load(data_root=tmp_path, analyze_if_missing=False)
+
+
+def test_load_finds_the_drive_copy_of_the_bundle(tmp_path):
+    R = _results(tmp_path)
+    assert R.keys == ["tfidf", "mpnet", "qwen3-0.6b"]
+    assert (tmp_path / "interim" / "viz" / "items.json").exists()
+    assert len(R.items) == len(R.coords["mpnet"]) == len(R.neighbors["qwen3-0.6b"])
+    assert len(R.pairs) > 0 and {"fem_row", "masc_row"} <= set(R.pairs.columns)
+    assert 0 < R.typical("mpnet") <= 2
+
+
+def test_frames_have_the_expected_shape(tmp_path):
+    R = _results(tmp_path)
+    n = len(R.keys)
+
+    df, cols = explore.map_frame(R)
+    assert len(df) == len(R.items) and list(cols) == R.keys
+    assert all("." not in c for c in df.columns)  # dotted names break Vega-Lite field access
+
+    agree = explore.agreement_frame(R)
+    assert len(agree) == n * n
+    diag = agree[agree["model_a"] == agree["model_b"]]["overlap"]
+    assert np.allclose(diag, 1.0)
+    assert agree["overlap"].between(0, 1).all()
+
+    dumb = explore.dumbbell_frame(R)
+    assert len(dumb) == n * 2 * 2
+    tf = dumb[(dumb["model"] == "tfidf") & (dumb["units"] == "raw")].set_index("placement")["value"]
+    assert tf["front"] == pytest.approx(tf["end"])  # bag of words cannot see position
+
+    gaps = explore.position_frame(R)
+    assert np.allclose(gaps[gaps["model"] == "tfidf"]["gap"], 0, atol=1e-6)
+
+    pairs = explore.pair_frame(R)
+    assert set(pairs["comparison"]) == {explore.PAIR, explore.BASE}
+    assert len(pairs) == len(R.pairs) * 2 * n
+    assert (pairs["distance"] >= -1e-6).all()
+
+    assert explore.overview_frame(R)["metric"].nunique() == 2
+    assert explore.default_category(R) in set(R.items["category"])
+
+
+def test_tables(tmp_path):
+    R = _results(tmp_path)
+    s = explore.summary(R)
+    assert list(s.index) == R.keys
+    assert s.loc["tfidf", "front_end_gap_scaled"] == pytest.approx(0, abs=1e-4)
+    hits = explore.find(R, "watch")
+    assert len(hits) > 0 and hits["title"].str.contains("Watch").all()
+    table = explore.neighbors_table(R, int(hits.index[0]), k=3)
+    assert table.data.shape == (3, len(R.keys))
+
+
+def test_charts_build_when_altair_is_installed(tmp_path):
+    pytest.importorskip("altair")
+    R = _results(tmp_path)
+    for chart in (explore.overview(R), explore.maps(R), explore.maps(R, by="gender"), explore.agreement(R),
+                  explore.gender_shift(R), explore.position_gap(R), explore.pair_gap(R)):
+        assert chart.to_dict()["$schema"].startswith("https://vega.github.io/schema/vega-lite/")

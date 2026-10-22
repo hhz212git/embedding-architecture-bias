@@ -21,8 +21,9 @@ neural = ["sentence-transformers>=3.0", "transformers>=4.51"]
 umap = ["umap-learn>=0.5.5"]
 # kaggle 1.8+ reads the KAGGLE_API_TOKEN that Kaggle's settings page now issues.
 data = ["kaggle>=1.8"]
+explore = ["altair>=5"]
 dev = ["pytest>=7"]
-all = ["eab[neural,umap,data,dev]"]
+all = ["eab[neural,umap,data,explore,dev]"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

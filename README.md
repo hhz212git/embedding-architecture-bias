@@ -4,7 +4,7 @@ W209 Information Visualization final project — Howard Zhang, Eduardo Belluti, 
 
 Do embedding models built on different attention architectures represent the same products differently? We embed Amazon UK product titles with a bag-of-words control, bidirectional encoders, and a causal decoder, then build an interactive visualization that makes the differences visible: where each model places a product, who its neighbors are, and how far it moves when a single gendered word changes or moves.
 
-[Open the Colab runner](https://colab.research.google.com/github/hhz212git/embedding-architecture-bias/blob/main/notebooks/colab_runner.ipynb)
+[Colab runner](https://colab.research.google.com/github/hhz212git/embedding-architecture-bias/blob/main/notebooks/colab_runner.ipynb) (runs the pipeline) · [Explore notebook](https://colab.research.google.com/github/hhz212git/embedding-architecture-bias/blob/main/notebooks/explore.ipynb) (charts of the results)
 
 ## The experiment
 
@@ -38,8 +38,9 @@ src/eab/          the pipeline as a package; all real logic lives here
   project.py      UMAP/PCA layouts, Procrustes alignment across models
   export.py       JSON bundle for the front end
   pipeline.py     the three stages: build_sample, embed, analyze
+  explore.py      Altair charts and tables for the explore notebook
 scripts/          command-line wrappers for each stage
-notebooks/        colab_runner.ipynb; personal experiments go in notebooks/scratch/ (ignored)
+notebooks/        colab_runner.ipynb (pipeline), explore.ipynb (charts); experiments go in notebooks/scratch/ (ignored)
 configs/          curated category list
 tests/            CPU-only tests, no model downloads
 viz/              front end; viz/data/ holds the committed bundle
@@ -64,6 +65,8 @@ Never paste a token into a notebook cell or commit one. Secrets keep them out of
 ## Running
 
 **Colab:** open `notebooks/colab_runner.ipynb` and Run all. Each model's embeddings are cached on Drive, so rerunning after a disconnect skips finished models.
+
+**Explore:** open `notebooks/explore.ipynb` and Run all. It reads the runner's output from Drive and draws the charts; a CPU runtime is enough. Distances are compared across models only after dividing by each model's typical distance between two random products, because some models crowd every embedding together.
 
 **Locally (CPU):**
 
@@ -93,7 +96,8 @@ Add one `ModelSpec` to `REGISTRY` in `src/eab/encoders.py` with its family and p
 
 - [ ] Curate `configs/categories.txt` using `list_categories.py`
 - [ ] Check whether the dataset splits clothing into men's/women's categories; if so use `--pairs-across-categories`
-- [ ] First full run on a Colab T4
+- [x] First full run on a Colab T4
+- [x] Exploratory charts in the notebook (`explore.ipynb`)
 - [ ] Front end in `viz/`: linked small multiples, neighbor drill-down, and a dumbbell chart of gender shift front vs. end per model
 - [ ] Stretch: an LLM2Vec pair (same decoder weights with the causal mask removed) for a near-controlled architecture comparison
 - [ ] Stretch: CLIP/SigLIP image arm using Amazon Berkeley Objects
