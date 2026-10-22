@@ -55,8 +55,8 @@ The embed stage needs a GPU and runs in Colab. Sampling and analysis run anywher
 
 1. **Repo access.** Howard adds you as a collaborator.
 2. **GitHub token.** github.com → Settings → Developer settings → Personal access tokens. Create a fine-grained token for this repository with Contents set to read and write. If GitHub won't offer this repository (fine-grained tokens can't always reach a repo owned by another personal account), create a classic token with the `repo` scope instead.
-3. **Kaggle token.** kaggle.com → Settings → API → Create New Token.
-4. **Colab Secrets** (key icon in Colab's left sidebar, notebook access on): `GITHUB_TOKEN`, `KAGGLE_USERNAME`, `KAGGLE_KEY`, and optionally `GIT_NAME` / `GIT_EMAIL`.
+3. **Kaggle token.** kaggle.com → Settings → API → Generate New Token. Copy it right away; it is shown once.
+4. **Colab Secrets** (key icon in Colab's left sidebar, notebook access on): `GITHUB_TOKEN`, `KAGGLE_API_TOKEN`, and optionally `GIT_NAME` / `GIT_EMAIL`. An older `KAGGLE_USERNAME` + `KAGGLE_KEY` pair from a kaggle.json file also works.
 5. **Shared data (optional).** To reuse one set of embeddings, Howard shares the Drive folder and the others add a shortcut to it in My Drive, so the same `DATA_ROOT` path works for everyone.
 
 Never paste a token into a notebook cell or commit one. Secrets keep them out of the notebook file.
@@ -68,10 +68,11 @@ Never paste a token into a notebook cell or commit one. Secrets keep them out of
 **Locally (CPU):**
 
 ```bash
-pip install -e ".[dev]"            # add ,neural,umap for the full stack
+pip install -e ".[dev]"            # add ,data,neural,umap for the full stack
 pytest -q
-python scripts/list_categories.py --raw path/to/amazon_uk
-python scripts/build_sample.py --raw path/to/amazon_uk --categories configs/categories.txt
+python scripts/download_data.py     # needs KAGGLE_API_TOKEN; saves to ./data/raw/amazon_uk
+python scripts/list_categories.py
+python scripts/build_sample.py --categories configs/categories.txt
 python scripts/embed.py --model tfidf
 python scripts/analyze.py --projection pca --reference tfidf
 ```
