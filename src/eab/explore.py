@@ -26,7 +26,7 @@ import pandas as pd
 
 from . import paths
 from .io import load_matrix, matrix_exists
-from .metrics import neighbor_overlap, rowwise_cosine
+from .metrics import mean_ci, neighbor_overlap, rowwise_cosine
 
 # Validated reference palette, light surface. Scatter-type charts use at most
 # three hues (the all-pairs colorblind-safe limit); everything else is gray.
@@ -41,6 +41,7 @@ FRONT_COLOR, END_COLOR = "#1c5cab", "#86b6ef"  # one hue, two steps (ordinal-val
 BLUES = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#104281"]
 MASC, FEM = "men's / boys' wording", "women's / girls' wording"
 PAIR, BASE = "men's vs women's version of one product", "random product from the same category"
+SWAP, MOVE = "Swap the word", "Move the word"
 
 
 @dataclass
@@ -254,6 +255,42 @@ def pair_frame(R: Results, seed: int = 0) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=cols)
 
 
+def which_where_frame(R: Results) -> pd.DataFrame:
+    """Per title and model: shift from swapping the gendered word vs. from moving it, scaled.
+
+    swap = gender shift averaged over the word at the front and at the end (the word changes,
+    its position doesn't); move = the same word at the front vs. at the end (position changes,
+    the word doesn't).
+    """
+    cols = ["model", "family", "row", "title", "category", "swap", "move"]
+    frames = []
+    for k in R.keys:
+        if k not in R.effects or not len(R.effects[k]):
+            continue
+        e, t = R.effects[k], R.typical(k)
+        rows = e["row"].to_numpy(dtype=int)
+        frames.append(pd.DataFrame({
+            "model": k, "family": R.family(k), "row": rows,
+            "title": R.items["title"].to_numpy()[rows], "category": R.items["category"].to_numpy()[rows],
+            "swap": (e["gender_shift_front"].to_numpy() + e["gender_shift_end"].to_numpy()) / 2 / t,
+            "move": e["position_shift"].to_numpy() / t,
+        }))
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=cols)
+
+
+def which_where_summary(R: Results) -> pd.DataFrame:
+    """Mean and 95% interval of the swap and move shifts per model, plus the share of titles
+    where moving the word shifts the product more than swapping it."""
+    df = which_where_frame(R)
+    rows = []
+    for k, g in df.groupby("model", sort=False):
+        for edit, col in ((SWAP, "swap"), (MOVE, "move")):
+            m, lo, hi = mean_ci(g[col])
+            rows.append({"model": k, "family": g["family"].iloc[0], "edit": edit, "mean": m, "lo": lo, "hi": hi,
+                         "titles": len(g), "move_beats_swap": float((g["move"] > g["swap"]).mean())})
+    return pd.DataFrame(rows)
+
+
 # ---------------------------------------------------------------- charts
 
 def _alt():
@@ -457,3 +494,73 @@ def pair_gap(R: Results, seed: int = 0):
     return _finish(chart.properties(title=alt.TitleParams(
         "How far apart each model puts the men's and women's version of the same product",
         subtitle=f"{len(R.pairs)} matched pairs, compared with a random product from the same category")))
+
+
+def which_vs_where(R: Results):
+    """Slopegraph: how far each model moves when the gendered word is swapped vs. when it is moved."""
+    alt = _alt()
+    df, keys = which_where_summary(R), R.keys
+    # Edit names sit above the plot so they never collide with dots resting on zero.
+    x = alt.X("edit:N", sort=[SWAP, MOVE], title=None,
+              axis=alt.Axis(orient="top", labelAngle=0, labelFontSize=12, labelColor=INK, ticks=False,
+                            domain=False, labelPadding=8),
+              scale=alt.Scale(paddingOuter=0.35))
+    y = alt.Y("mean:Q", title="Shift, as a share of a typical distance",
+              scale=alt.Scale(zero=True, nice=True), axis=alt.Axis(tickCount=5, format=".2f"))
+    color = _family_color(alt, R)
+    tooltip = [alt.Tooltip("model:N"), alt.Tooltip("edit:N", title="edit"),
+               alt.Tooltip("mean:Q", format=".4f", title="mean shift"),
+               alt.Tooltip("lo:Q", format=".4f", title="95% low"), alt.Tooltip("hi:Q", format=".4f", title="95% high"),
+               alt.Tooltip("titles:Q"), alt.Tooltip("move_beats_swap:Q", format=".0%",
+                                                    title="titles where moving beats swapping")]
+    base = alt.Chart(df)
+    lines = base.mark_line(strokeWidth=2).encode(x=x, y=y, color=color, detail="model:N")
+    intervals = base.mark_rule(strokeWidth=1.5).encode(x=x, y="lo:Q", y2="hi:Q", color=color)
+    dots = base.mark_circle(size=110, opacity=1, stroke=SURFACE, strokeWidth=2).encode(
+        x=x, y=y, color=color, tooltip=tooltip)
+    labels = base.transform_filter(alt.datum.edit == MOVE).mark_text(
+        align="left", dx=12, fontSize=11, color=INK2).encode(x=x, y=y, text="model:N")
+    return _finish(alt.layer(lines, intervals, dots, labels).properties(
+        width=360, height=300,
+        title=alt.TitleParams(
+            "Which word vs. where it sits",
+            subtitle=["Mean shift over every title with one gendered word, with 95% intervals.",
+                      "Swap: men's ↔ women's, averaged over front and end. Move: the same word, front vs. end."])))
+
+
+def which_vs_where_titles(R: Results):
+    """Per-title scatter, one panel per model: swap shift (x) vs. move shift (y), with the y = x line."""
+    alt = _alt()
+    df, keys = which_where_frame(R), R.keys
+    if df.empty:
+        print("No perturbation effects in this bundle.")
+        return None
+    top = float(max(df["swap"].max(), df["move"].max())) * 1.05
+    share = df.assign(above=df["move"] > df["swap"]).groupby("model")["above"].mean()
+    scale = alt.Scale(domain=[0, top], nice=False, padding=0)
+    diagonal = pd.DataFrame({"a": [0.0, top], "b": [0.0, top]})
+    panels = []
+    for k in keys:
+        d = df[df["model"] == k]
+        if d.empty:
+            continue
+        y_title = "Move the word (scaled shift)" if not panels else None
+        line = alt.Chart(diagonal).mark_line(color=AXIS, strokeWidth=1).encode(
+            x=alt.X("a:Q", scale=scale, title="Swap the word (scaled shift)"),
+            y=alt.Y("b:Q", scale=scale, title=y_title))
+        pts = alt.Chart(d).mark_circle(size=50, opacity=0.55, stroke=SURFACE, strokeWidth=1,
+                                       color=FAMILY_COLOR[R.family(k)]).encode(
+            x=alt.X("swap:Q", scale=scale), y=alt.Y("move:Q", scale=scale))
+        hit = alt.Chart(d).mark_circle(size=320, opacity=0).encode(
+            x=alt.X("swap:Q", scale=scale), y=alt.Y("move:Q", scale=scale),
+            tooltip=[alt.Tooltip("title:N"), alt.Tooltip("category:N"),
+                     alt.Tooltip("swap:Q", format=".4f"), alt.Tooltip("move:Q", format=".4f")])
+        panels.append(alt.layer(line, pts, hit).properties(
+            width=230, height=230,
+            title=alt.TitleParams(k, subtitle=[FAMILY_LABEL[R.family(k)],
+                                               f"moving beats swapping for {share.get(k, 0):.0%} of titles"],
+                                  fontSize=12)))
+    return _finish(alt.hconcat(*panels, spacing=24).properties(title=alt.TitleParams(
+        "Title by title: does moving the word matter more than changing it?",
+        subtitle="Each dot is one title. Above the gray line, moving the word shifts the product more "
+                 "than swapping men's ↔ women's.")))

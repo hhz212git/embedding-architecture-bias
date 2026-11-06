@@ -80,6 +80,14 @@ def test_frames_have_the_expected_shape(tmp_path):
     assert (pairs["distance"] >= -1e-6).all()
 
     assert explore.overview_frame(R)["metric"].nunique() == 2
+
+    ww = explore.which_where_frame(R)
+    assert len(ww) == n * len(R.effects["tfidf"])
+    assert np.allclose(ww[ww["model"] == "tfidf"]["move"], 0, atol=1e-6)  # moving a word is invisible to TF-IDF
+    assert (ww[["swap", "move"]] >= -1e-6).all().all()
+    summ = explore.which_where_summary(R)
+    assert len(summ) == 2 * n and set(summ["edit"]) == {explore.SWAP, explore.MOVE}
+    assert summ["move_beats_swap"].between(0, 1).all()
     assert explore.default_category(R) in set(R.items["category"])
 
 
@@ -98,5 +106,6 @@ def test_charts_build_when_altair_is_installed(tmp_path):
     pytest.importorskip("altair")
     R = _results(tmp_path)
     for chart in (explore.overview(R), explore.maps(R), explore.maps(R, by="gender"), explore.agreement(R),
-                  explore.gender_shift(R), explore.position_gap(R), explore.pair_gap(R)):
+                  explore.gender_shift(R), explore.position_gap(R), explore.pair_gap(R),
+                  explore.which_vs_where(R), explore.which_vs_where_titles(R)):
         assert chart.to_dict()["$schema"].startswith("https://vega.github.io/schema/vega-lite/")
