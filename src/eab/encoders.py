@@ -8,11 +8,12 @@ To add a model, add one ModelSpec to REGISTRY. Anything sentence-transformers
 can load works without new code.
 
 The main comparison is three models, one per family: TF-IDF (control),
-Sentence-T5-large (bidirectional) and Qwen3-Embedding-0.6B (causal). Both
-neural models were trained specifically to produce sentence embeddings, and
-they are close in size (0.3B and 0.6B parameters). SIZE_CHECK adds one larger
-model per family, so a difference that holds at both sizes can be attributed
-to architecture rather than scale.
+EmbeddingGemma-300M (bidirectional) and Qwen3-Embedding-0.6B (causal). Both
+neural models are recent (2025), trained specifically to produce embeddings,
+and close in size (0.3B and 0.6B parameters). Each is used the way its authors
+intend for documents: EmbeddingGemma with its document prompt, Qwen3 with no
+instruction. SIZE_CHECK adds a larger Qwen3; EmbeddingGemma has no larger
+sibling.
 """
 
 from __future__ import annotations
@@ -33,10 +34,16 @@ class ModelSpec:
     st_kwargs: dict = field(default_factory=dict, hash=False, compare=False)
     default: bool = True  # part of the main comparison: embedded and analyzed when no list is given
     half: bool = False  # load in float16 on a GPU; needed to fit a 4B model on a free Colab T4
+    prompt_name: str | None = None  # sentence-transformers prompt prepended to every text
 
 
 _QWEN_NOTES = ("Decoder-only with a causal mask; last-token pooled. Trained for embeddings. Items are "
                "encoded as documents (no instruction prompt). Needs transformers>=4.51.")
+_GEMMA_NOTES = ("Gemma 3 decoder converted into a bidirectional encoder (T5Gemma recipe), so every token "
+                "attends to every token; mean pooled. Trained for embeddings, partly by distillation from "
+                "Gemini Embedding (2025). Items are encoded as documents with the model's document prompt "
+                "('title: none | text: '). Gated on Hugging Face: accept the license and set HF_TOKEN. "
+                "Does not support float16. 308M parameters.")
 _ST5_NOTES = ("Encoder half of T5 only, so every token attends to every token; mean pooled, then "
               "projected to 768 dimensions. Trained for sentence embeddings (Ni et al., 2021).")
 
@@ -47,13 +54,8 @@ REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
               "cannot change it: the positional control.",
     ),
     ModelSpec(
-        "st5-large", "bidirectional", "mean", "sentence-transformers/sentence-t5-large",
-        notes=_ST5_NOTES + " 0.3B parameters.",
-    ),
-    ModelSpec(
-        "st5-xl", "bidirectional", "mean", "sentence-transformers/sentence-t5-xl",
-        notes=_ST5_NOTES + " 1.2B parameters. Size check.",
-        default=False,
+        "embeddinggemma-300m", "bidirectional", "mean", "google/embeddinggemma-300m",
+        notes=_GEMMA_NOTES, prompt_name="document",
     ),
     ModelSpec(
         "qwen3-0.6b", "causal", "last_token", "Qwen/Qwen3-Embedding-0.6B",
@@ -66,7 +68,17 @@ REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
         st_kwargs={"tokenizer_kwargs": {"padding_side": "left"}},
         default=False, half=True,
     ),
-    # Earlier lineup, kept so those results can be reproduced. Not part of the main comparison.
+    # Earlier lineups, kept so those results can be reproduced. Not part of the main comparison.
+    ModelSpec(
+        "st5-large", "bidirectional", "mean", "sentence-transformers/sentence-t5-large",
+        notes=_ST5_NOTES + " 0.3B parameters.",
+        default=False,
+    ),
+    ModelSpec(
+        "st5-xl", "bidirectional", "mean", "sentence-transformers/sentence-t5-xl",
+        notes=_ST5_NOTES + " 1.2B parameters.",
+        default=False,
+    ),
     ModelSpec(
         "mpnet", "bidirectional", "mean", "sentence-transformers/all-mpnet-base-v2",
         notes="MPNet encoder; every token attends to every token; mean pooled.",
@@ -86,7 +98,7 @@ REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
 ]}
 
 
-SIZE_CHECK = ["st5-xl", "qwen3-4b"]
+SIZE_CHECK = ["qwen3-4b"]  # EmbeddingGemma has no larger sibling
 
 
 def default_models() -> list[str]:
@@ -135,22 +147,23 @@ class TfidfEncoder(Encoder):
 class SentenceTransformerEncoder(Encoder):
     def __init__(self, spec: ModelSpec, device: str | None = None):
         super().__init__(spec)
+        import torch
+        import transformers
         from sentence_transformers import SentenceTransformer
 
+        # Always name the dtype: newer transformers releases default to the checkpoint's own dtype,
+        # which would put float16 checkpoints into float16 on a T4 (T5 and Gemma break there).
+        half = spec.half and torch.cuda.is_available() and device != "cpu"
         kwargs = dict(spec.st_kwargs)
-        if spec.half:
-            import torch
-            import transformers
-
-            if torch.cuda.is_available() and device != "cpu":
-                # Load straight into float16: a 4B model in float32 does not fit in free-Colab RAM.
-                kwargs["model_kwargs"] = {**kwargs.get("model_kwargs", {}),
-                                          dtype_kwarg(transformers.__version__): torch.float16}
+        if spec.family in ("bidirectional", "causal"):  # CLIP's sentence-transformers module takes no model_kwargs
+            kwargs["model_kwargs"] = {**kwargs.get("model_kwargs", {}),
+                                      dtype_kwarg(transformers.__version__): torch.float16 if half else torch.float32}
         self.model = SentenceTransformer(spec.hf_id, device=device, **kwargs)
 
     def encode(self, texts, batch_size: int = 64):
+        extra = {"prompt_name": self.spec.prompt_name} if self.spec.prompt_name else {}
         X = self.model.encode(list(texts), batch_size=batch_size, normalize_embeddings=True,
-                              convert_to_numpy=True, show_progress_bar=True)
+                              convert_to_numpy=True, show_progress_bar=True, **extra)
         return np.asarray(X, dtype=np.float32)
 
     def close(self) -> None:

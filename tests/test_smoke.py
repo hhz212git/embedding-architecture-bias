@@ -145,11 +145,13 @@ def test_pipeline_end_to_end_with_tfidf(tmp_path):
 
 
 def test_model_lineup():
-    assert default_models() == ["tfidf", "st5-large", "qwen3-0.6b"]
+    assert default_models() == ["tfidf", "embeddinggemma-300m", "qwen3-0.6b"]
     assert [REGISTRY[k].family for k in default_models()] == ["lexical", "bidirectional", "causal"]
-    assert {REGISTRY[k].family for k in SIZE_CHECK} == {"bidirectional", "causal"}
     assert not any(REGISTRY[k].default for k in SIZE_CHECK)
-    assert REGISTRY["qwen3-4b"].half and not REGISTRY["st5-xl"].half  # T5 is unreliable in float16
+    assert REGISTRY["qwen3-4b"].half
+    assert not REGISTRY["embeddinggemma-300m"].half and not REGISTRY["st5-xl"].half  # both break in float16
+    assert REGISTRY["embeddinggemma-300m"].prompt_name == "document"
+    assert REGISTRY["qwen3-0.6b"].prompt_name is None  # Qwen3 documents take no instruction
     for key in ("qwen3-0.6b", "qwen3-4b"):  # last-token pooling needs left padding
         assert REGISTRY[key].st_kwargs["tokenizer_kwargs"]["padding_side"] == "left"
 
@@ -167,10 +169,10 @@ def test_analyze_model_selection(tmp_path):
     interim, emb = tmp_path / "interim", tmp_path / "emb"
     pipeline.build_sample(raw, n_categories=3, n_per_category=40, out_dir=interim)
     pipeline.embed(["tfidf"], in_dir=interim, out_dir=emb)
-    for key in ("mpnet", "st5-large"):  # stand-ins: any matrix with one row per item will do
+    for key in ("mpnet", "embeddinggemma-300m"):  # stand-ins: any matrix with one row per item will do
         save_matrix(emb / key, load_matrix(emb / "tfidf").toarray())
     kw = dict(k=5, projection="pca", in_dir=interim, emb_dir=emb, out_dir=tmp_path / "viz")
-    assert list(pipeline.analyze(**kw)["model"]) == ["tfidf", "st5-large"]  # qwen3 not embedded yet
+    assert list(pipeline.analyze(**kw)["model"]) == ["tfidf", "embeddinggemma-300m"]  # qwen3 not embedded yet
     assert list(pipeline.analyze(models=["mpnet", "tfidf"], **kw)["model"]) == ["tfidf", "mpnet"]
     with pytest.raises(KeyError):
         pipeline.analyze(models=["no-such-model"], **kw)
@@ -193,3 +195,50 @@ def test_embed_refuses_non_finite_vectors(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="non-finite"):
         pipeline.embed(["tfidf"], in_dir=interim, out_dir=emb)
     assert not (emb / "tfidf.npy").exists() and not (emb / "tfidf.npz").exists()
+
+
+def _fake_sentence_transformers(monkeypatch, cuda: bool):
+    """Stand-ins for torch, transformers and sentence-transformers that record how a model is used."""
+    import sys
+    import types
+
+    calls = {}
+
+    class FakeST:
+        def __init__(self, hf_id, device=None, **kwargs):
+            calls["init"] = {"hf_id": hf_id, **kwargs}
+
+        def encode(self, texts, **kwargs):
+            calls["encode"] = kwargs
+            return np.ones((len(texts), 4), dtype=np.float32)
+
+    torch = types.SimpleNamespace(float16="float16", float32="float32",
+                                  cuda=types.SimpleNamespace(is_available=lambda: cuda, empty_cache=lambda: None))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "transformers", types.SimpleNamespace(__version__="4.57.1"))
+    monkeypatch.setitem(sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=FakeST))
+    return calls
+
+
+def test_encoder_uses_document_prompt_and_full_precision(monkeypatch):
+    from eab.encoders import load_encoder
+
+    calls = _fake_sentence_transformers(monkeypatch, cuda=True)
+    load_encoder("embeddinggemma-300m").encode(["Women's Watch"])
+    assert calls["init"]["model_kwargs"] == {"torch_dtype": "float32"}  # float16 breaks EmbeddingGemma
+    assert calls["encode"]["prompt_name"] == "document"
+
+    load_encoder("qwen3-0.6b").encode(["Women's Watch"])
+    assert "prompt_name" not in calls["encode"]
+    assert calls["init"]["tokenizer_kwargs"] == {"padding_side": "left"}
+
+    load_encoder("qwen3-4b")
+    assert calls["init"]["model_kwargs"] == {"torch_dtype": "float16"}
+
+
+def test_half_precision_only_on_a_gpu(monkeypatch):
+    from eab.encoders import load_encoder
+
+    calls = _fake_sentence_transformers(monkeypatch, cuda=False)
+    load_encoder("qwen3-4b")
+    assert calls["init"]["model_kwargs"] == {"torch_dtype": "float32"}

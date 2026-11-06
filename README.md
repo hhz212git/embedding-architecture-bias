@@ -11,18 +11,17 @@ Do embedding models built on different attention architectures represent the sam
 | key | family | pooling | size | model | role |
 |---|---|---|---|---|---|
 | `tfidf` | lexical (no attention) | none | — | scikit-learn TF-IDF, unigrams | control |
-| `st5-large` | bidirectional | mean | 0.3B | sentence-transformers/sentence-t5-large | main comparison |
+| `embeddinggemma-300m` | bidirectional | mean | 0.3B | google/embeddinggemma-300m (gated; document prompt) | main comparison |
 | `qwen3-0.6b` | causal | last token | 0.6B | Qwen/Qwen3-Embedding-0.6B | main comparison |
-| `st5-xl` | bidirectional | mean | 1.2B | sentence-transformers/sentence-t5-xl | size check |
 | `qwen3-4b` | causal | last token | 4B | Qwen/Qwen3-Embedding-4B (float16 on a T4) | size check |
 | `clip-b32` | multimodal (stretch) | end-of-text | — | sentence-transformers/clip-ViT-B-32 | stretch |
 
-Both neural models in the main comparison were trained specifically to produce sentence embeddings, and they are close in size. Sentence-T5 uses only the encoder half of T5, so every token sees every other token; Qwen3-Embedding is a decoder that reads left to right. The size check adds a larger model from each family: a difference between families that holds at both sizes points to architecture rather than scale. `mpnet` and `bge-base`, the first lineup, stay in the registry so earlier results can be reproduced.
+Both neural models in the main comparison are recent (2025), trained specifically to produce embeddings, and close in size. EmbeddingGemma started from a Gemma 3 decoder and was converted into a bidirectional encoder, so every token sees every other token; Qwen3-Embedding is a decoder that reads left to right. Each is used as its authors intend for documents: EmbeddingGemma with its document prompt (`title: none | text: `), Qwen3 with no instruction. The size check adds Qwen3-Embedding-4B; EmbeddingGemma has no larger sibling. Earlier lineups (`st5-large`, `st5-xl`, `mpnet`, `bge-base`) stay in the registry so those results can be reproduced.
 
 For every title with exactly one gendered term ("Nike Men's Running Shoes"), `src/eab/gender.py` builds controlled variants: the term swapped ("Women's"), moved to the front, moved to the end, and swapped-and-moved. Each pair of variants differs in one thing only, so the metrics isolate one effect at a time:
 
 - **gender shift** = 1 − cos(text, same text with the term swapped), measured with the term at the front and at the end
-- **position dependence** = gender shift at end − gender shift at front. Causal attention with last-token pooling privileges the end of the sequence, so we expect this to be positive for the Qwen3 models and near zero for Sentence-T5
+- **position dependence** = gender shift at end − gender shift at front. Causal attention with last-token pooling privileges the end of the sequence, so we expect this to be positive for the Qwen3 models and near zero for EmbeddingGemma
 - **position shift** = 1 − cos(term at front, term at end). TF-IDF ignores word order, so it is exactly 0 — the control that shows the measurement works
 - **neighbor purity**: share of each item's 10 nearest neighbors in its own category
 - **anisotropy**: mean cosine between random pairs; decoder embeddings often crowd into a narrow cone
@@ -60,8 +59,9 @@ The embed stage needs a GPU and runs in Colab. Sampling and analysis run anywher
 1. **Repo access.** Howard adds you as a collaborator.
 2. **GitHub token.** github.com → Settings → Developer settings → Personal access tokens. Create a fine-grained token for this repository with Contents set to read and write. If GitHub won't offer this repository (fine-grained tokens can't always reach a repo owned by another personal account), create a classic token with the `repo` scope instead.
 3. **Kaggle token.** kaggle.com → Settings → API → Generate New Token. Copy it right away; it is shown once.
-4. **Colab Secrets** (key icon in Colab's left sidebar, notebook access on): `GITHUB_TOKEN`, `KAGGLE_API_TOKEN`, and optionally `GIT_NAME` / `GIT_EMAIL`. An older `KAGGLE_USERNAME` + `KAGGLE_KEY` pair from a kaggle.json file also works.
-5. **Shared data (optional).** To reuse one set of embeddings, Howard shares the Drive folder and the others add a shortcut to it in My Drive, so the same `DATA_ROOT` path works for everyone.
+4. **Hugging Face token.** EmbeddingGemma is gated: sign in at huggingface.co, open google/embeddinggemma-300m and accept Google's license, then create a read token under Settings → Access Tokens.
+5. **Colab Secrets** (key icon in Colab's left sidebar, notebook access on): `GITHUB_TOKEN`, `KAGGLE_API_TOKEN`, `HF_TOKEN`, and optionally `GIT_NAME` / `GIT_EMAIL`. An older `KAGGLE_USERNAME` + `KAGGLE_KEY` pair from a kaggle.json file also works.
+6. **Shared data (optional).** To reuse one set of embeddings, Howard shares the Drive folder and the others add a shortcut to it in My Drive, so the same `DATA_ROOT` path works for everyone.
 
 Never paste a token into a notebook cell or commit one. Secrets keep them out of the notebook file.
 
@@ -101,8 +101,8 @@ Add one `ModelSpec` to `REGISTRY` in `src/eab/encoders.py` with its family and p
 - [ ] Check whether the dataset splits clothing into men's/women's categories; if so use `--pairs-across-categories`
 - [x] First full run on a Colab T4
 - [x] Exploratory charts in the notebook (`explore.ipynb`)
-- [ ] Rerun with the new lineup (Sentence-T5-large vs. Qwen3-Embedding-0.6B)
-- [ ] Size check: add `st5-xl` and `qwen3-4b` to `MODELS` in the runner
+- [ ] Rerun with the new lineup (EmbeddingGemma-300M vs. Qwen3-Embedding-0.6B)
+- [ ] Size check: add `qwen3-4b` to `MODELS` in the runner
 - [ ] Front end in `viz/`: linked small multiples, neighbor drill-down, and a dumbbell chart of gender shift front vs. end per model
 - [ ] Stretch: an LLM2Vec pair (same decoder weights with the causal mask removed) for a near-controlled architecture comparison
 - [ ] Stretch: CLIP/SigLIP image arm using Amazon Berkeley Objects
