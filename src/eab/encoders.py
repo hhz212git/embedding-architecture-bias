@@ -6,6 +6,13 @@ independent variable in this project.
 
 To add a model, add one ModelSpec to REGISTRY. Anything sentence-transformers
 can load works without new code.
+
+The main comparison is three models, one per family: TF-IDF (control),
+Sentence-T5-large (bidirectional) and Qwen3-Embedding-0.6B (causal). Both
+neural models were trained specifically to produce sentence embeddings, and
+they are close in size (0.3B and 0.6B parameters). SIZE_CHECK adds one larger
+model per family, so a difference that holds at both sizes can be attributed
+to architecture rather than scale.
 """
 
 from __future__ import annotations
@@ -24,8 +31,14 @@ class ModelSpec:
     hf_id: str | None = None
     notes: str = ""
     st_kwargs: dict = field(default_factory=dict, hash=False, compare=False)
-    default: bool = True  # included when running "all"
+    default: bool = True  # part of the main comparison: embedded and analyzed when no list is given
+    half: bool = False  # load in float16 on a GPU; needed to fit a 4B model on a free Colab T4
 
+
+_QWEN_NOTES = ("Decoder-only with a causal mask; last-token pooled. Trained for embeddings. Items are "
+               "encoded as documents (no instruction prompt). Needs transformers>=4.51.")
+_ST5_NOTES = ("Encoder half of T5 only, so every token attends to every token; mean pooled, then "
+              "projected to 768 dimensions. Trained for sentence embeddings (Ni et al., 2021).")
 
 REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
     ModelSpec(
@@ -34,19 +47,35 @@ REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
               "cannot change it: the positional control.",
     ),
     ModelSpec(
-        "mpnet", "bidirectional", "mean", "sentence-transformers/all-mpnet-base-v2",
-        notes="MPNet encoder; every token attends to every token; mean pooled.",
+        "st5-large", "bidirectional", "mean", "sentence-transformers/sentence-t5-large",
+        notes=_ST5_NOTES + " 0.3B parameters.",
     ),
     ModelSpec(
-        "bge-base", "bidirectional", "cls", "BAAI/bge-base-en-v1.5",
-        notes="BERT encoder trained contrastively; CLS pooled. A second bidirectional model "
-              "separates architecture effects from one model's quirks.",
+        "st5-xl", "bidirectional", "mean", "sentence-transformers/sentence-t5-xl",
+        notes=_ST5_NOTES + " 1.2B parameters. Size check.",
+        default=False,
     ),
     ModelSpec(
         "qwen3-0.6b", "causal", "last_token", "Qwen/Qwen3-Embedding-0.6B",
-        notes="Decoder-only with a causal mask; last-token pooled. Items are encoded as "
-              "documents (no instruction prompt). Needs transformers>=4.51.",
+        notes=_QWEN_NOTES + " 0.6B parameters.",
         st_kwargs={"tokenizer_kwargs": {"padding_side": "left"}},
+    ),
+    ModelSpec(
+        "qwen3-4b", "causal", "last_token", "Qwen/Qwen3-Embedding-4B",
+        notes=_QWEN_NOTES + " 4B parameters, loaded in float16 to fit a T4. Size check.",
+        st_kwargs={"tokenizer_kwargs": {"padding_side": "left"}},
+        default=False, half=True,
+    ),
+    # Earlier lineup, kept so those results can be reproduced. Not part of the main comparison.
+    ModelSpec(
+        "mpnet", "bidirectional", "mean", "sentence-transformers/all-mpnet-base-v2",
+        notes="MPNet encoder; every token attends to every token; mean pooled.",
+        default=False,
+    ),
+    ModelSpec(
+        "bge-base", "bidirectional", "cls", "BAAI/bge-base-en-v1.5",
+        notes="BERT encoder trained contrastively; CLS pooled.",
+        default=False,
     ),
     ModelSpec(
         "clip-b32", "multimodal", "eot", "sentence-transformers/clip-ViT-B-32",
@@ -57,8 +86,16 @@ REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
 ]}
 
 
+SIZE_CHECK = ["st5-xl", "qwen3-4b"]
+
+
 def default_models() -> list[str]:
     return [k for k, s in REGISTRY.items() if s.default]
+
+
+def dtype_kwarg(transformers_version: str) -> str:
+    """Name of the from_pretrained dtype argument: 'torch_dtype' until transformers 5, 'dtype' after."""
+    return "dtype" if int(transformers_version.split(".")[0]) >= 5 else "torch_dtype"
 
 
 class Encoder:
@@ -100,7 +137,16 @@ class SentenceTransformerEncoder(Encoder):
         super().__init__(spec)
         from sentence_transformers import SentenceTransformer
 
-        self.model = SentenceTransformer(spec.hf_id, device=device, **spec.st_kwargs)
+        kwargs = dict(spec.st_kwargs)
+        if spec.half:
+            import torch
+            import transformers
+
+            if torch.cuda.is_available() and device != "cpu":
+                # Load straight into float16: a 4B model in float32 does not fit in free-Colab RAM.
+                kwargs["model_kwargs"] = {**kwargs.get("model_kwargs", {}),
+                                          dtype_kwarg(transformers.__version__): torch.float16}
+        self.model = SentenceTransformer(spec.hf_id, device=device, **kwargs)
 
     def encode(self, texts, batch_size: int = 64):
         X = self.model.encode(list(texts), batch_size=batch_size, normalize_embeddings=True,

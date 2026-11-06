@@ -74,6 +74,13 @@ def _versions() -> dict:
     return out
 
 
+def _all_finite(M) -> bool:
+    import numpy as np
+    from scipy import sparse
+
+    return bool(np.isfinite(M.data if sparse.issparse(M) else M).all())
+
+
 def embed(models: list[str] | None = None, batch_size: int = 64, force: bool = False,
           device: str | None = None, in_dir: Path | None = None, out_dir: Path | None = None) -> list[str]:
     in_dir = Path(in_dir) if in_dir else paths.interim_dir()
@@ -91,10 +98,15 @@ def embed(models: list[str] | None = None, batch_size: int = 64, force: bool = F
         enc = load_encoder(key, device=device)
         enc.fit(sample["title"])
         X = enc.encode(sample["title"], batch_size=batch_size)
-        save_matrix(stem, X)
-        if len(perturb):
-            save_matrix(out_dir / f"{key}__perturb", enc.encode(perturb["text"], batch_size=batch_size))
+        P = enc.encode(perturb["text"], batch_size=batch_size) if len(perturb) else None
         enc.close()
+        for name, M in (("titles", X), ("perturbations", P)):
+            if M is not None and not _all_finite(M):
+                raise ValueError(f"[{key}] non-finite values in the {name} embeddings (float16 overflow?). "
+                                 "Nothing was saved; set half=False for this model and rerun.")
+        save_matrix(stem, X)
+        if P is not None:
+            save_matrix(out_dir / f"{key}__perturb", P)
         meta = {**asdict(REGISTRY[key]), "n_items": int(X.shape[0]), "dim": int(X.shape[1]),
                 "n_perturbations": int(len(perturb)), "seconds": round(time.time() - t0, 1),
                 "versions": _versions()}
@@ -104,17 +116,31 @@ def embed(models: list[str] | None = None, batch_size: int = 64, force: bool = F
     return done
 
 
-def analyze(k: int = 10, projection: str = "umap", reference: str = "mpnet", seed: int = 0,
-            in_dir: Path | None = None, emb_dir: Path | None = None,
+def analyze(k: int = 10, projection: str = "umap", reference: str | None = None, seed: int = 0,
+            models: list[str] | None = None, in_dir: Path | None = None, emb_dir: Path | None = None,
             out_dir: Path | None = None) -> pd.DataFrame:
+    """Metrics and layouts for `models` (default: the main comparison), in registry order.
+
+    Matrices on disk for other models (an earlier lineup, say) are left out. Layouts are aligned
+    to `reference`, by default the first bidirectional model.
+    """
     in_dir = Path(in_dir) if in_dir else paths.interim_dir()
     emb_dir = Path(emb_dir) if emb_dir else paths.embeddings_dir()
     out_dir = Path(out_dir) if out_dir else paths.viz_data_dir()
     sample = read_table(in_dir / "sample.csv")
     perturb = read_table(in_dir / "perturbations.csv")
-    keys = [key for key in REGISTRY if matrix_exists(emb_dir / key)]
+    wanted = models or default_models()
+    unknown = [m for m in wanted if m not in REGISTRY]
+    if unknown:
+        raise KeyError(f"Unknown model(s) {unknown}. Known: {list(REGISTRY)}")
+    keys = [key for key in REGISTRY if key in wanted and matrix_exists(emb_dir / key)]
+    missing = [m for m in wanted if m not in keys]
+    if missing:
+        print(f"No embeddings yet for {missing}; run the embed stage for them. Analyzing {keys}.")
     if not keys:
-        raise FileNotFoundError(f"No embeddings in {emb_dir}. Run the embed stage first.")
+        raise FileNotFoundError(f"No embeddings in {emb_dir} for {wanted}. Run the embed stage first.")
+    if reference is None:
+        reference = next((key for key in keys if REGISTRY[key].family == "bidirectional"), keys[0])
 
     item_ids, labels = sample["item_id"].tolist(), sample["category"].to_numpy()
     summaries, coords, neighbors, effects = {}, {}, {}, {}

@@ -17,7 +17,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # torch comes with Colab; locally, sentence-transformers pulls it in.
-neural = ["sentence-transformers>=3.0", "transformers>=4.51"]
+# sentencepiece: the Sentence-T5 tokenizer.
+neural = ["sentence-transformers>=3.0", "transformers>=4.51", "sentencepiece"]
 umap = ["umap-learn>=0.5.5"]
 # kaggle 1.8+ reads the KAGGLE_API_TOKEN that Kaggle's settings page now issues.
 data = ["kaggle>=1.8"]

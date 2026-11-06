@@ -34,22 +34,22 @@ def _results(tmp_path):
     pipeline.build_sample(raw, n_categories=3, n_per_category=40, out_dir=interim)
     pipeline.embed(["tfidf"], in_dir=interim, out_dir=emb)
     sample, perturb = read_table(interim / "sample.csv"), read_table(interim / "perturbations.csv")
-    for key, seed, effect in (("mpnet", 1, 0.3), ("qwen3-0.6b", 2, 0.6)):
+    # mpnet stands in for an earlier lineup left on disk: analyze must leave it out by default.
+    for key, seed, effect in (("st5-large", 1, 0.3), ("qwen3-0.6b", 2, 0.6), ("mpnet", 3, 0.3)):
         X, P = _fake_model(sample, perturb, seed, effect)
         save_matrix(emb / key, X)
         save_matrix(emb / f"{key}__perturb", P)
-    pipeline.analyze(k=5, projection="pca", reference="mpnet", in_dir=interim, emb_dir=emb,
-                     out_dir=tmp_path / "repo_viz")
+    pipeline.analyze(k=5, projection="pca", in_dir=interim, emb_dir=emb, out_dir=tmp_path / "repo_viz")
     return explore.load(data_root=tmp_path, analyze_if_missing=False)
 
 
 def test_load_finds_the_drive_copy_of_the_bundle(tmp_path):
     R = _results(tmp_path)
-    assert R.keys == ["tfidf", "mpnet", "qwen3-0.6b"]
+    assert R.keys == ["tfidf", "st5-large", "qwen3-0.6b"]
     assert (tmp_path / "interim" / "viz" / "items.json").exists()
-    assert len(R.items) == len(R.coords["mpnet"]) == len(R.neighbors["qwen3-0.6b"])
+    assert len(R.items) == len(R.coords["st5-large"]) == len(R.neighbors["qwen3-0.6b"])
     assert len(R.pairs) > 0 and {"fem_row", "masc_row"} <= set(R.pairs.columns)
-    assert 0 < R.typical("mpnet") <= 2
+    assert 0 < R.typical("st5-large") <= 2
 
 
 def test_frames_have_the_expected_shape(tmp_path):

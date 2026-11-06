@@ -8,7 +8,7 @@ Reads finished pipeline output; nothing here recomputes embeddings.
 
 Distances are compared across models only after scaling by each model's typical
 distance between two random products (1 - anisotropy). Raw cosine shifts are not
-comparable across models: BGE and Qwen crowd their embeddings into a narrow cone,
+comparable across models: some models crowd their embeddings into a narrow cone,
 so every distance they produce is small.
 
 The *_frame functions are plain pandas (tested in tests/test_explore.py); the
@@ -329,12 +329,12 @@ def maps(R: Results, by: str = "category", size: int = 230):
         keep = alt.datum.category == pick
         color = alt.value(SERIES[0])
         heading = ("Where each model puts the products",
-                   "Gray: every product. Blue: the category picked below. Hover a product to ring it in all four maps.")
+                   "Gray: every product. Blue: the category picked below. Hover a product to ring it in every map.")
     elif by == "gender":
         keep = alt.FieldOneOfPredicate(field="wording", oneOf=[MASC, FEM])
         color = alt.Color("wording:N", title=None, scale=alt.Scale(domain=[MASC, FEM], range=SERIES[:2]))
         heading = ("Where gendered titles land",
-                   "Colored: titles with a single gendered word. Hover a product to ring it in all four maps.")
+                   "Colored: titles with men's/boys' or women's/girls' wording. Hover a product to ring it in every map.")
     else:
         raise ValueError("by must be 'category' or 'gender'")
 

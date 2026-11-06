@@ -2,24 +2,27 @@
 
 W209 Information Visualization final project — Howard Zhang, Eduardo Belluti, Ivan Perez.
 
-Do embedding models built on different attention architectures represent the same products differently? We embed Amazon UK product titles with a bag-of-words control, bidirectional encoders, and a causal decoder, then build an interactive visualization that makes the differences visible: where each model places a product, who its neighbors are, and how far it moves when a single gendered word changes or moves.
+Do embedding models built on different attention architectures represent the same products differently? We embed Amazon UK product titles with a bag-of-words control, a bidirectional encoder, and a causal decoder, then build an interactive visualization that makes the differences visible: where each model places a product, who its neighbors are, and how far it moves when a single gendered word changes or moves.
 
 [Colab runner](https://colab.research.google.com/github/hhz212git/embedding-architecture-bias/blob/main/notebooks/colab_runner.ipynb) (runs the pipeline) · [Explore notebook](https://colab.research.google.com/github/hhz212git/embedding-architecture-bias/blob/main/notebooks/explore.ipynb) (charts of the results)
 
 ## The experiment
 
-| key | family | pooling | model |
-|---|---|---|---|
-| `tfidf` | lexical (no attention) | none | scikit-learn TF-IDF, unigrams |
-| `mpnet` | bidirectional | mean | sentence-transformers/all-mpnet-base-v2 |
-| `bge-base` | bidirectional | CLS | BAAI/bge-base-en-v1.5 |
-| `qwen3-0.6b` | causal | last token | Qwen/Qwen3-Embedding-0.6B |
-| `clip-b32` | multimodal (stretch) | end-of-text | sentence-transformers/clip-ViT-B-32 |
+| key | family | pooling | size | model | role |
+|---|---|---|---|---|---|
+| `tfidf` | lexical (no attention) | none | — | scikit-learn TF-IDF, unigrams | control |
+| `st5-large` | bidirectional | mean | 0.3B | sentence-transformers/sentence-t5-large | main comparison |
+| `qwen3-0.6b` | causal | last token | 0.6B | Qwen/Qwen3-Embedding-0.6B | main comparison |
+| `st5-xl` | bidirectional | mean | 1.2B | sentence-transformers/sentence-t5-xl | size check |
+| `qwen3-4b` | causal | last token | 4B | Qwen/Qwen3-Embedding-4B (float16 on a T4) | size check |
+| `clip-b32` | multimodal (stretch) | end-of-text | — | sentence-transformers/clip-ViT-B-32 | stretch |
+
+Both neural models in the main comparison were trained specifically to produce sentence embeddings, and they are close in size. Sentence-T5 uses only the encoder half of T5, so every token sees every other token; Qwen3-Embedding is a decoder that reads left to right. The size check adds a larger model from each family: a difference between families that holds at both sizes points to architecture rather than scale. `mpnet` and `bge-base`, the first lineup, stay in the registry so earlier results can be reproduced.
 
 For every title with exactly one gendered term ("Nike Men's Running Shoes"), `src/eab/gender.py` builds controlled variants: the term swapped ("Women's"), moved to the front, moved to the end, and swapped-and-moved. Each pair of variants differs in one thing only, so the metrics isolate one effect at a time:
 
 - **gender shift** = 1 − cos(text, same text with the term swapped), measured with the term at the front and at the end
-- **position dependence** = gender shift at end − gender shift at front. Causal attention with last-token pooling privileges the end of the sequence, so we expect this to be positive for `qwen3-0.6b` and near zero for the bidirectional models
+- **position dependence** = gender shift at end − gender shift at front. Causal attention with last-token pooling privileges the end of the sequence, so we expect this to be positive for the Qwen3 models and near zero for Sentence-T5
 - **position shift** = 1 − cos(term at front, term at end). TF-IDF ignores word order, so it is exactly 0 — the control that shows the measurement works
 - **neighbor purity**: share of each item's 10 nearest neighbors in its own category
 - **anisotropy**: mean cosine between random pairs; decoder embeddings often crowd into a narrow cone
@@ -77,7 +80,7 @@ python scripts/download_data.py     # needs KAGGLE_API_TOKEN; saves to ./data/ra
 python scripts/list_categories.py
 python scripts/build_sample.py --categories configs/categories.txt
 python scripts/embed.py --model tfidf
-python scripts/analyze.py --projection pca --reference tfidf
+python scripts/analyze.py --model tfidf --projection pca
 ```
 
 Set `EAB_DATA_ROOT` to keep data somewhere other than `./data`.
@@ -98,6 +101,8 @@ Add one `ModelSpec` to `REGISTRY` in `src/eab/encoders.py` with its family and p
 - [ ] Check whether the dataset splits clothing into men's/women's categories; if so use `--pairs-across-categories`
 - [x] First full run on a Colab T4
 - [x] Exploratory charts in the notebook (`explore.ipynb`)
+- [ ] Rerun with the new lineup (Sentence-T5-large vs. Qwen3-Embedding-0.6B)
+- [ ] Size check: add `st5-xl` and `qwen3-4b` to `MODELS` in the runner
 - [ ] Front end in `viz/`: linked small multiples, neighbor drill-down, and a dumbbell chart of gender shift front vs. end per model
 - [ ] Stretch: an LLM2Vec pair (same decoder weights with the causal mask removed) for a near-controlled architecture comparison
 - [ ] Stretch: CLIP/SigLIP image arm using Amazon Berkeley Objects
