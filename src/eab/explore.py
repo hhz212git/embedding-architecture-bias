@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import paths
+from .data import read_table
 from .io import load_matrix, matrix_exists
 from .metrics import mean_ci, neighbor_overlap, rowwise_cosine
 
@@ -42,6 +43,7 @@ BLUES = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#104
 MASC, FEM = "men's / boys' wording", "women's / girls' wording"
 PAIR, BASE = "men's vs women's version of one product", "random product from the same category"
 SWAP, MOVE = "Swap the word", "Move the word"
+M2F, F2M = "men's → women's", "women's → men's"
 
 
 @dataclass
@@ -291,6 +293,78 @@ def which_where_summary(R: Results) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _variant_rows(R: Results) -> tuple[pd.DataFrame, np.ndarray]:
+    """Perturbation-matrix row of every variant, one row per tested title, and each title's item row."""
+    pt = read_table(R.embeddings_dir.parent / "perturbations.csv").reset_index(drop=True)
+    pt["item_id"] = pt["item_id"].astype(str)
+    row_of = dict(zip(R.items["item_id"].astype(str), range(len(R.items))))
+    pt = pt[pt["item_id"].isin(row_of)]
+    W = pt.reset_index().pivot(index="item_id", columns="variant", values="index")
+    return W, W.index.map(row_of).to_numpy()
+
+
+def _place_on_map(R: Results, key: str, V, exclude: np.ndarray, k: int = 10):
+    """Map position for vectors that are not in the 2D layout, and their k nearest products.
+
+    Each vector lands at a weighted average of the map positions of its k nearest products
+    (its own product excluded), weighted toward the closest ones. This is how UMAP places a
+    new point before refining it, so a vector lands among the products it is most similar to.
+    """
+    from scipy import sparse
+    from sklearn.preprocessing import normalize
+
+    X, V = normalize(load_matrix(R.embeddings_dir / key)), normalize(V)
+    S = V @ X.T
+    S = S.toarray() if sparse.issparse(S) else np.asarray(S)
+    S[np.arange(len(exclude)), exclude] = -np.inf
+    idx = np.argpartition(-S, k, axis=1)[:, :k]
+    gap = 1 - np.take_along_axis(S, idx, axis=1)
+    gap = gap - gap.min(axis=1, keepdims=True)
+    w = np.exp(-gap / (gap.mean(axis=1, keepdims=True) + 1e-9))
+    w /= w.sum(axis=1, keepdims=True)
+    return np.einsum("nk,nkd->nd", w, R.coords[key][idx]), idx
+
+
+def movement_frame(R: Results, edit: str = "move", k: int = 10) -> pd.DataFrame:
+    """Where each tested title lands on the maps before and after one edit.
+
+    edit="move": the gendered word at the front (from) vs. the same word at the end (to).
+    edit="swap": the title as listed (from) vs. men's ↔ women's swapped in place (to).
+    Both ends are placed the same way (_place_on_map), so any movement comes from the edit.
+    neighbors_changed is the share of the k nearest products that differ between the two.
+    """
+    if edit not in ("move", "swap"):
+        raise ValueError("edit must be 'move' or 'swap'")
+    W, rows = _variant_rows(R)
+    marker = R.items["gender_marker"].to_numpy()[rows]
+    if edit == "move":
+        wording = pd.Series(marker).map({"masculine": MASC, "feminine": FEM}).to_numpy()
+    else:
+        wording = pd.Series(marker).map({"masculine": M2F, "feminine": F2M}).to_numpy()
+    frames = []
+    for key in R.keys:
+        if not matrix_exists(R.embeddings_dir / f"{key}__perturb"):
+            continue
+        P = load_matrix(R.embeddings_dir / f"{key}__perturb")
+        if edit == "move":
+            A, B = P[W["front"].to_numpy()], P[W["end"].to_numpy()]
+        else:
+            A, B = load_matrix(R.embeddings_dir / key)[rows], P[W["swap"].to_numpy()]
+        (a, na), (b, nb) = _place_on_map(R, key, A, rows, k), _place_on_map(R, key, B, rows, k)
+        frames.append(pd.DataFrame({
+            "model": key, "family": R.family(key), "row": rows,
+            "title": R.items["title"].to_numpy()[rows], "category": R.items["category"].to_numpy()[rows],
+            "wording": wording, "x_from": a[:, 0], "y_from": a[:, 1], "x_to": b[:, 0], "y_to": b[:, 1],
+            "neighbors_changed": [1 - len(set(p) & set(q)) / k for p, q in zip(na, nb)],
+        }))
+    if not frames:
+        return pd.DataFrame(columns=["model", "family", "row", "title", "category", "wording",
+                                     "x_from", "y_from", "x_to", "y_to", "neighbors_changed"])
+    out = pd.concat(frames, ignore_index=True)
+    out["title"] = out["title"].map(_short)
+    return out
+
+
 # ---------------------------------------------------------------- charts
 
 def _alt():
@@ -525,25 +599,30 @@ def which_vs_where(R: Results):
         title=alt.TitleParams(
             "Which word vs. where it sits",
             subtitle=["Mean shift over every title with one gendered word, with 95% intervals.",
-                      "Swap: men's ↔ women's, averaged over front and end. Move: the same word, front vs. end."])))
+                      "Swap: men's ↔ women's, averaged over front and end.",
+                      "Move: the same word, at the front vs. at the end."])))
 
 
 def which_vs_where_titles(R: Results):
-    """Per-title scatter, one panel per model: swap shift (x) vs. move shift (y), with the y = x line."""
+    """Per-title scatter, one panel per model: swap shift (x) vs. move shift (y), with the y = x line.
+
+    Each panel is square with its own scale, so the diagonal always means "moving = swapping".
+    Compare the share above the line across panels, not dot positions (the slopegraph does magnitudes).
+    """
     alt = _alt()
     df, keys = which_where_frame(R), R.keys
     if df.empty:
         print("No perturbation effects in this bundle.")
         return None
-    top = float(max(df["swap"].max(), df["move"].max())) * 1.05
     share = df.assign(above=df["move"] > df["swap"]).groupby("model")["above"].mean()
-    scale = alt.Scale(domain=[0, top], nice=False, padding=0)
-    diagonal = pd.DataFrame({"a": [0.0, top], "b": [0.0, top]})
     panels = []
     for k in keys:
         d = df[df["model"] == k]
         if d.empty:
             continue
+        top = float(max(d["swap"].max(), d["move"].max(), 1e-6)) * 1.05
+        scale = alt.Scale(domain=[0, top], nice=False, padding=0)
+        diagonal = pd.DataFrame({"a": [0.0, top], "b": [0.0, top]})
         y_title = "Move the word (scaled shift)" if not panels else None
         line = alt.Chart(diagonal).mark_line(color=AXIS, strokeWidth=1).encode(
             x=alt.X("a:Q", scale=scale, title="Swap the word (scaled shift)"),
@@ -562,5 +641,74 @@ def which_vs_where_titles(R: Results):
                                   fontSize=12)))
     return _finish(alt.hconcat(*panels, spacing=24).properties(title=alt.TitleParams(
         "Title by title: does moving the word matter more than changing it?",
-        subtitle="Each dot is one title. Above the gray line, moving the word shifts the product more "
-                 "than swapping men's ↔ women's.")))
+        subtitle=["Each dot is one title. Above the gray line, moving the word shifts the product more than "
+                  "swapping men's ↔ women's.",
+                  "Each panel has its own scale; compare the share above the line, not where the dots sit."])))
+
+
+def maps_movement(R: Results, edit: str = "move", size: int = 230):
+    """The gender map with one line per tested title: where it lands before and after one edit.
+
+    edit="move": ○ the gendered word at the front → ● the same word at the end.
+    edit="swap": ○ the title as listed → ● men's ↔ women's swapped.
+    A dropdown limits the lines to one category; hover a line to highlight that title in every map.
+    """
+    alt = _alt()
+    df, cols = map_frame(R)
+    mv = movement_frame(R, edit=edit)
+    if mv.empty:
+        print("No perturbation embeddings found for these models.")
+        return None
+    domain = [MASC, FEM] if edit == "move" else [M2F, F2M]
+    color = alt.Color("wording:N", title=None, scale=alt.Scale(domain=domain, range=SERIES[:2]),
+                      legend=alt.Legend(symbolOpacity=1))
+    hover = alt.selection_point(name="hover", fields=["row"], on="pointerover", nearest=True,
+                                empty=False, clear="pointerout")
+    options = ["All categories"] + sorted(mv["category"].unique())
+    pick = alt.param(name="pick", value="All categories",
+                     bind=alt.binding_select(options=options, name="Show titles from: "))
+    keep = "pick == 'All categories' || datum.category == pick"
+    tooltip = [alt.Tooltip("title:N", title="Product"), alt.Tooltip("category:N", title="Category"),
+               alt.Tooltip("wording:N", title="Gendered wording"),
+               alt.Tooltip("neighbors_changed:Q", format=".0%", title="nearest 10 products that change")]
+    changed = mv.groupby("model")["neighbors_changed"].mean()
+    panels = []
+    for key, (xc, yc) in cols.items():
+        d = mv[mv["model"] == key]
+        if d.empty:
+            continue
+        sx, sy = alt.Scale(zero=False, nice=False), alt.Scale(zero=False, nice=False)
+        everyone = alt.Chart(df).mark_circle(size=8, opacity=0.35, color=BACKGROUND_DOT).encode(
+            x=alt.X(f"{xc}:Q", axis=None, scale=sx), y=alt.Y(f"{yc}:Q", axis=None, scale=sy))
+        lines = alt.Chart(d).transform_filter(keep)
+        start = alt.X("x_from:Q", axis=None, scale=sx), alt.Y("y_from:Q", axis=None, scale=sy)
+        end = alt.X("x_to:Q", axis=None, scale=sx), alt.Y("y_to:Q", axis=None, scale=sy)
+        seg = lines.mark_rule(strokeWidth=1, opacity=0.5).encode(
+            x=start[0], y=start[1], x2="x_to:Q", y2="y_to:Q", color=color)
+        ring = lines.mark_point(filled=False, size=18, strokeWidth=1, opacity=0.8).encode(
+            x=start[0], y=start[1], color=color)
+        dot = lines.mark_circle(size=18, opacity=0.9).encode(x=end[0], y=end[1], color=color)
+        hot = lines.transform_filter(hover)
+        hot_seg = hot.mark_rule(strokeWidth=2.5, color=INK).encode(x=start[0], y=start[1], x2="x_to:Q", y2="y_to:Q")
+        hot_end = hot.mark_circle(size=160, filled=False, stroke=INK, strokeWidth=2).encode(x=end[0], y=end[1])
+        # Invisible top layer owns hover and tooltips, so highlighted marks never swallow the pointer.
+        hit = lines.mark_circle(size=60, opacity=0).encode(x=end[0], y=end[1], tooltip=tooltip).add_params(hover)
+        panels.append(alt.layer(everyone, seg, ring, dot, hot_seg, hot_end, hit).properties(
+            width=size, height=size,
+            title=alt.TitleParams(key, subtitle=[FAMILY_LABEL[R.family(key)],
+                                                 f"nearest 10 products that change: {changed.get(key, 0):.0%}"],
+                                  fontSize=12)))
+    if edit == "move":
+        heading = ("How gendered titles move when the gendered word moves",
+                   ["Each line joins a title with its gendered word at the front (○) to the same title with the "
+                    "word at the end (●).",
+                    "TF-IDF ignores word order, so its titles stay put. Hover a line to find the title in every map."])
+    else:
+        heading = ("How gendered titles move when men's ↔ women's is swapped",
+                   ["Each line joins a title as listed (○) to the same title with the gendered word swapped (●).",
+                    "Hover a line to find the title in every map."])
+    note = ("Edited titles aren't in the original layout: each end is placed among its 10 nearest products, "
+            "so a line shows how far its neighborhood shifts, not an exact distance.")
+    chart = alt.hconcat(*panels, spacing=14).properties(
+        title=alt.TitleParams(heading[0], subtitle=heading[1] + [note])).add_params(pick)
+    return _finish(chart)

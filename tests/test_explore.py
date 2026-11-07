@@ -88,6 +88,19 @@ def test_frames_have_the_expected_shape(tmp_path):
     summ = explore.which_where_summary(R)
     assert len(summ) == 2 * n and set(summ["edit"]) == {explore.SWAP, explore.MOVE}
     assert summ["move_beats_swap"].between(0, 1).all()
+
+    titles = len(R.effects["tfidf"])
+    for edit in ("move", "swap"):
+        mv = explore.movement_frame(R, edit=edit)
+        assert len(mv) == n * titles
+        assert mv["neighbors_changed"].between(0, 1).all()
+        assert mv[["x_from", "y_from", "x_to", "y_to"]].notna().all().all()
+    mv = explore.movement_frame(R, edit="move")
+    tf = mv[mv["model"] == "tfidf"]
+    assert np.allclose(tf[["x_from", "y_from"]].to_numpy(), tf[["x_to", "y_to"]].to_numpy())  # word order is invisible
+    assert (tf["neighbors_changed"] == 0).all()
+    with pytest.raises(ValueError):
+        explore.movement_frame(R, edit="shuffle")
     assert explore.default_category(R) in set(R.items["category"])
 
 
@@ -107,5 +120,6 @@ def test_charts_build_when_altair_is_installed(tmp_path):
     R = _results(tmp_path)
     for chart in (explore.overview(R), explore.maps(R), explore.maps(R, by="gender"), explore.agreement(R),
                   explore.gender_shift(R), explore.position_gap(R), explore.pair_gap(R),
-                  explore.which_vs_where(R), explore.which_vs_where_titles(R)):
+                  explore.which_vs_where(R), explore.which_vs_where_titles(R),
+                  explore.maps_movement(R), explore.maps_movement(R, edit="swap")):
         assert chart.to_dict()["$schema"].startswith("https://vega.github.io/schema/vega-lite/")
