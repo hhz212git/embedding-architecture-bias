@@ -335,8 +335,30 @@ def _variant_rows(R: Results) -> tuple[pd.DataFrame, np.ndarray]:
     return W, W.index.map(row_of).to_numpy()
 
 
-def _place_on_map(R: Results, key: str, V, exclude: np.ndarray, k: int = 10):
-    """Map position for vectors that are not in the 2D layout, and their k nearest products.
+_LAYOUTS_3D: dict = {}  # (embeddings dir, model, method, seed) -> aligned 3D layout, kept for the session
+
+
+def coords_3d(R: Results, method: str = "umap", seed: int = 0) -> dict:
+    """3D layouts made like the 2D maps: same input and UMAP settings, aligned to the first
+    bidirectional model. About a minute per model the first time, then cached for the session."""
+    from .project import align_to, reduce
+
+    keys = [k for k in R.keys if matrix_exists(R.embeddings_dir / k)]
+    if not keys:
+        return {}
+    ref = next((k for k in keys if R.family(k) == "bidirectional"), keys[0])
+    out = {}
+    for key in [ref] + [k for k in keys if k != ref]:
+        tag = (str(R.embeddings_dir), key, method, seed)
+        if tag not in _LAYOUTS_3D:
+            Y = reduce(load_matrix(R.embeddings_dir / key), method=method, seed=seed, dims=3)
+            _LAYOUTS_3D[tag] = Y if key == ref else align_to(out[ref], Y)
+        out[key] = _LAYOUTS_3D[tag]
+    return {k: out[k] for k in keys}
+
+
+def _place_on_map(R: Results, key: str, V, exclude: np.ndarray, k: int = 10, coords=None):
+    """Map position for vectors that are not in the layout, and their k nearest products.
 
     Each vector lands at a weighted average of the map positions of its k nearest products
     (its own product excluded), weighted toward the closest ones. This is how UMAP places a
@@ -354,10 +376,12 @@ def _place_on_map(R: Results, key: str, V, exclude: np.ndarray, k: int = 10):
     gap = gap - gap.min(axis=1, keepdims=True)
     w = np.exp(-gap / (gap.mean(axis=1, keepdims=True) + 1e-9))
     w /= w.sum(axis=1, keepdims=True)
-    return np.einsum("nk,nkd->nd", w, R.coords[key][idx]), idx
+    xy = R.coords[key] if coords is None else coords
+    return np.einsum("nk,nkd->nd", w, xy[idx]), idx
 
 
-def movement_frame(R: Results, edit: str = "move", k: int = 10) -> pd.DataFrame:
+def movement_frame(R: Results, edit: str = "move", k: int = 10, dims: int = 2,
+                   method: str = "umap") -> pd.DataFrame:
     """Where each tested title lands on the maps before and after one edit.
 
     edit="move": the gendered word at the front (from) vs. the same word at the end (to).
@@ -367,9 +391,14 @@ def movement_frame(R: Results, edit: str = "move", k: int = 10) -> pd.DataFrame:
     shift is the distance between the two in the embedding itself, as a share of a typical
     distance: the number the shift distributions use. Line length on a map can disagree with it,
     because it depends on where the new neighbors sit in the 2D layout.
+    dims=3 places both ends in the 3D layouts from coords_3d(R, method) and adds z_from / z_to.
     """
     if edit not in ("move", "swap"):
         raise ValueError("edit must be 'move' or 'swap'")
+    if dims not in (2, 3):
+        raise ValueError("dims must be 2 or 3")
+    layout = R.coords if dims == 2 else coords_3d(R, method=method)
+    axes = "xyz"[:dims]
     W, rows = _variant_rows(R)
     marker = R.items["gender_marker"].to_numpy()[rows]
     if edit == "move":
@@ -385,17 +414,21 @@ def movement_frame(R: Results, edit: str = "move", k: int = 10) -> pd.DataFrame:
             A, B = P[W["front"].to_numpy()], P[W["end"].to_numpy()]
         else:
             A, B = load_matrix(R.embeddings_dir / key)[rows], P[W["swap"].to_numpy()]
-        (a, na), (b, nb) = _place_on_map(R, key, A, rows, k), _place_on_map(R, key, B, rows, k)
+        (a, na) = _place_on_map(R, key, A, rows, k, layout[key])
+        (b, nb) = _place_on_map(R, key, B, rows, k, layout[key])
         frames.append(pd.DataFrame({
             "model": key, "family": R.family(key), "row": rows,
             "title": R.items["title"].to_numpy()[rows], "category": R.items["category"].to_numpy()[rows],
-            "wording": wording, "x_from": a[:, 0], "y_from": a[:, 1], "x_to": b[:, 0], "y_to": b[:, 1],
+            "wording": wording,
+            **{f"{c}_from": a[:, i] for i, c in enumerate(axes)},
+            **{f"{c}_to": b[:, i] for i, c in enumerate(axes)},
             "neighbors_changed": [1 - len(set(p) & set(q)) / k for p, q in zip(na, nb)],
             "shift": (1.0 - rowwise_cosine(A, B)) / R.typical(key),
         }))
     if not frames:
         return pd.DataFrame(columns=["model", "family", "row", "title", "category", "wording",
-                                     "x_from", "y_from", "x_to", "y_to", "neighbors_changed", "shift"])
+                                     *[f"{c}_from" for c in axes], *[f"{c}_to" for c in axes],
+                                     "neighbors_changed", "shift"])
     out = pd.concat(frames, ignore_index=True)
     out["title"] = out["title"].map(_short)
     return out
@@ -844,3 +877,176 @@ def maps_movement(R: Results, edit: str = "move", size: int = 230):
     chart = alt.hconcat(*panels, spacing=14).properties(
         title=alt.TitleParams(heading[0], subtitle=heading[1] + [note])).add_params(pick)
     return _finish(chart)
+
+
+# ---------------------------------------------------------------- 3D
+
+def _tint(color: str, share: float, base: str = SURFACE) -> str:
+    """color mixed into base: share=1 is the full color, share=0 is base."""
+    c = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(base[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(y + (x - y) * share):02x}" for x, y in zip(c, b))
+
+
+def _segments(a: np.ndarray, b: np.ndarray) -> list:
+    """Line segments a[i] -> b[i] as one Plotly array, broken by None between segments."""
+    out = np.empty(3 * len(a), dtype=object)
+    out[0::3], out[1::3] = np.round(a, 4), np.round(b, 4)
+    return out.tolist()
+
+
+# Turning any panel turns the others the same way, so the views stay comparable.
+_SYNC_CAMERAS = """
+var gd = document.getElementById('{plot_id}');
+var busy = false;
+function syncCameras(ev) {
+  if (busy || !ev) return;
+  var key = Object.keys(ev).find(function (k) { return /^scene\\d*\\.camera/.test(k); });
+  if (!key) return;
+  var from = key.split('.')[0];
+  var cam = JSON.parse(JSON.stringify(gd._fullLayout[from].camera));
+  if (key === from + '.camera' && typeof ev[key] === 'object') cam = ev[key];
+  var update = {};
+  Object.keys(gd._fullLayout).forEach(function (s) {
+    if (/^scene\\d*$/.test(s) && s !== from) update[s + '.camera'] = cam;
+  });
+  busy = true;
+  Plotly.relayout(gd, update).then(function () { busy = false; }, function () { busy = false; });
+}
+gd.on('plotly_relayouting', syncCameras);
+gd.on('plotly_relayout', syncCameras);
+"""
+
+
+def maps_movement_3d(R: Results, edit: str = "move", models: list | None = None, height: int = 640,
+                     path: str | None = None, method: str = "umap"):
+    """The movement maps in 3D: one rotatable panel per model.
+
+    Drag to rotate (every panel turns together), scroll to zoom, hover a dot for the title, and
+    click a legend entry to hide that wording. Ends are placed and shaded as in maps_movement:
+    ○ before the edit, ● after, darker = a bigger shift in the embedding, on one scale for every
+    panel. The 3D layouts come from coords_3d (a minute or two the first time). path= also writes
+    a standalone HTML file that opens in any browser.
+    """
+    import plotly.graph_objects as go
+    import plotly.io as pio
+    from plotly.subplots import make_subplots
+
+    layouts = coords_3d(R, method=method)
+    mv = movement_frame(R, edit=edit, dims=3, method=method)
+    keys = [k for k in (models or R.keys) if k in set(mv["model"]) and k in layouts]
+    if not keys:
+        print("No perturbation embeddings found for these models.")
+        return None
+    mv = mv[mv["model"].isin(keys)].sort_values("shift", kind="stable")  # biggest shifts draw last
+    moved = mv.loc[mv["shift"] > 0, "shift"]
+    top = float(np.quantile(moved, 0.95)) if len(moved) else 1.0
+    domain = [MASC, FEM] if edit == "move" else [M2F, F2M]
+    hue = dict(zip(domain, SERIES[:2]))
+    scales = {w: [[0, _tint(hue[w], 0.12)], [1, hue[w]]] for w in domain}
+
+    def typical_gap(Y, n=20000):
+        i, j = np.random.default_rng(0).integers(0, len(Y), (2, n))
+        return float(np.median(np.linalg.norm(Y[i] - Y[j], axis=1)))
+
+    stats = {}
+    for key in keys:
+        d = mv[mv["model"] == key]
+        line = np.linalg.norm(d[["x_to", "y_to", "z_to"]].to_numpy() - d[["x_from", "y_from", "z_from"]].to_numpy(), axis=1)
+        stats[key] = (d["shift"].median(), d["neighbors_changed"].mean(), np.median(line) / typical_gap(layouts[key]))
+    titles = [f"<b>{k}</b><br><span style='font-size:11px;color:{INK2}'>{FAMILY_LABEL[R.family(k)]}<br>"
+              f"median shift {stats[k][0]:.3f} · nearest 10 that change {stats[k][1]:.0%}<br>"
+              f"median line {stats[k][2]:.2%} of a typical distance on this map</span>" for k in keys]
+    fig = make_subplots(rows=1, cols=len(keys), specs=[[{"type": "scene"}] * len(keys)],
+                        subplot_titles=titles, horizontal_spacing=0.01)
+
+    hover = ("<b>%{customdata[0]}</b><br>%{customdata[1]}<br>Shift in the embedding: %{customdata[2]:.3f}"
+             "<br>Nearest 10 products that change: %{customdata[3]:.0%}<extra>%{fullData.name}</extra>")
+
+    def arrays(d):
+        """x, y, z, colors and hover data for one wording's lines, rings (○) and dots (●)."""
+        s = np.round(d["shift"].to_numpy(), 4)
+        return [
+            dict(x=_segments(d.x_from, d.x_to), y=_segments(d.y_from, d.y_to), z=_segments(d.z_from, d.z_to),
+                 line_color=np.repeat(s, 3).tolist(), marker_color=None, customdata=None),
+            dict(x=np.round(d.x_from, 4).tolist(), y=np.round(d.y_from, 4).tolist(), z=np.round(d.z_from, 4).tolist(),
+                 line_color=None, marker_color=s.tolist(), customdata=None),
+            dict(x=np.round(d.x_to, 4).tolist(), y=np.round(d.y_to, 4).tolist(), z=np.round(d.z_to, 4).tolist(),
+                 line_color=None, marker_color=s.tolist(),
+                 customdata=d[["title", "category", "shift", "neighbors_changed"]].round(4).to_numpy().tolist()),
+        ]
+
+    moving = []  # (trace index, model, wording, part) for the category menu
+    for i, key in enumerate(keys):
+        P = np.round(layouts[key], 4)
+        fig.add_trace(go.Scatter3d(x=P[:, 0], y=P[:, 1], z=P[:, 2], mode="markers", name="every product",
+                                   marker=dict(size=1.6, color=BACKGROUND_DOT, opacity=0.4),
+                                   hoverinfo="skip", showlegend=False), row=1, col=i + 1)
+        for w in domain:
+            cs = dict(colorscale=scales[w], cmin=0, cmax=top)
+            parts = arrays(mv[(mv["model"] == key) & (mv["wording"] == w)])
+            specs = [
+                go.Scatter3d(mode="lines", line=dict(width=3, color=parts[0]["line_color"], **cs), hoverinfo="skip"),
+                go.Scatter3d(mode="markers", hoverinfo="skip",
+                             marker=dict(size=3.5, symbol="circle-open", color=parts[1]["marker_color"], **cs)),
+                go.Scatter3d(mode="markers", hovertemplate=hover, customdata=parts[2]["customdata"],
+                             marker=dict(size=3.5, color=parts[2]["marker_color"], line=dict(width=0), **cs)),
+            ]
+            for part, (tr, arr) in enumerate(zip(specs, parts)):
+                tr.update(x=arr["x"], y=arr["y"], z=arr["z"], name=w, legendgroup=w, showlegend=False)
+                fig.add_trace(tr, row=1, col=i + 1)
+                moving.append((len(fig.data) - 1, key, w, part))
+    for w in domain:  # legend keys at full color; clicking one hides that wording everywhere
+        fig.add_trace(go.Scatter3d(x=[None], y=[None], z=[None], mode="markers", name=w, legendgroup=w,
+                                   marker=dict(size=7, color=hue[w])), row=1, col=1)
+
+    def menu_args(category):
+        d = mv if category is None else mv[mv["category"] == category]
+        cache = {(k, w): arrays(d[(d["model"] == k) & (d["wording"] == w)]) for k in keys for w in domain}
+        fields = ["x", "y", "z", "line_color", "marker_color", "customdata"]
+        names = {"line_color": "line.color", "marker_color": "marker.color"}
+        update = {names.get(f, f): [cache[k, w][part][f] for _, k, w, part in moving] for f in fields}
+        return [update, [t for t, *_ in moving]]
+
+    categories = sorted(mv["category"].unique())
+    buttons = [dict(label="Titles from: all categories", method="restyle", args=menu_args(None))]
+    buttons += [dict(label=f"Titles from: {c}", method="restyle", args=menu_args(c)) for c in categories]
+
+    if edit == "move":
+        heading = "How gendered titles move when the gendered word moves, in 3D"
+        what = "○ gendered word at the front → ● same word at the end"
+    else:
+        heading = "How gendered titles move when men's ↔ women's is swapped, in 3D"
+        what = "○ title as listed → ● gendered word swapped"
+    sub = (f"{what}. Darker = moved more in the embedding, on one scale for every panel.<br>"
+           "Drag to rotate (all panels turn together), scroll to zoom, hover a dot for the title.<br>"
+           "Line length is not the shift: each end is placed among the title's 10 nearest products.")
+    TOP = 215  # px above the panels: heading, menu, panel titles
+    fig.update_scenes(xaxis_visible=False, yaxis_visible=False, zaxis_visible=False, bgcolor=SURFACE,
+                      aspectmode="data", camera=dict(eye=dict(x=1.45, y=1.45, z=0.75)))
+    fig.update_annotations(font=dict(size=13, color=INK), yshift=6)
+    fig.update_layout(
+        height=height, margin=dict(l=8, r=8, t=TOP, b=36), paper_bgcolor=SURFACE,
+        font=dict(family="system-ui, -apple-system, Segoe UI, sans-serif", size=12, color=INK2),
+        title=dict(text=f"{heading}<br><span style='font-size:12px;color:{INK2}'>{sub}</span>",
+                   x=0.01, xanchor="left", xref="paper", y=1.0, yref="container", yanchor="top",
+                   pad=dict(t=14), font=dict(size=16, color=INK)),
+        legend=dict(orientation="h", x=0.01, y=-0.01, yanchor="top", font=dict(color=INK2)),
+        hoverlabel=dict(bgcolor="white", bordercolor=GRID, font=dict(color=INK, size=12)),
+        updatemenus=[dict(buttons=buttons, direction="down", x=0.0, xanchor="left", yanchor="middle",
+                          y=1 + 112 / (height - TOP - 36),  # under the heading, above the panel titles
+                          bgcolor="white", bordercolor=GRID, font=dict(size=12, color=INK), showactive=True,
+                          pad=dict(t=0, b=0))],
+    )
+    config = {"displaylogo": False, "responsive": True,
+              "modeBarButtonsToRemove": ["resetCameraLastSave3d", "hoverClosest3d"]}
+    if path:
+        fig.write_html(path, include_plotlyjs="cdn", post_script=_SYNC_CAMERAS, config=config, full_html=True)
+        print(f"Saved {path}")
+    html = pio.to_html(fig, include_plotlyjs="cdn", full_html=False, post_script=_SYNC_CAMERAS, config=config)
+    try:
+        from IPython.display import HTML
+
+        return HTML(html)
+    except ImportError:
+        return html

@@ -132,3 +132,26 @@ def test_charts_build_when_altair_is_installed(tmp_path):
                   explore.move_distribution(R), explore.shift_ecdf(R), explore.which_vs_where_titles(R),
                   explore.maps_movement(R), explore.maps_movement(R, edit="swap")):
         assert chart.to_dict()["$schema"].startswith("https://vega.github.io/schema/vega-lite/")
+
+
+def test_movement_in_3d(tmp_path):
+    R = _results(tmp_path)
+    layouts = explore.coords_3d(R, method="pca")
+    assert set(layouts) == set(R.keys) and all(v.shape == (len(R.items), 3) for v in layouts.values())
+    mv = explore.movement_frame(R, edit="move", dims=3, method="pca")
+    assert {"z_from", "z_to"} <= set(mv.columns) and mv[["z_from", "z_to"]].notna().all().all()
+    flat = explore.movement_frame(R, edit="move")
+    assert np.allclose(mv.sort_values(["model", "row"])["shift"], flat.sort_values(["model", "row"])["shift"])
+    with pytest.raises(ValueError):
+        explore.movement_frame(R, dims=4)
+
+
+def test_3d_chart_builds(tmp_path):
+    pytest.importorskip("plotly")
+    R = _results(tmp_path)
+    out = tmp_path / "move3d.html"
+    for edit in ("move", "swap"):
+        page = explore.maps_movement_3d(R, edit=edit, method="pca", path=str(out))
+        html = page if isinstance(page, str) else page.data
+        assert "plotly_relayouting" in html and "all categories" in html
+    assert out.exists()
