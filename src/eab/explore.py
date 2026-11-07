@@ -930,6 +930,15 @@ gd.on('plotly_relayout', function (ev) {
   timer = setTimeout(function () { syncTo(pending); }, 300);
 });
 window.addEventListener('mouseup', function () { setTimeout(function () { dragging = null; }, 0); });
+// Colab can draw an output before it is on screen, when text measures 0 wide and the menu and
+// legend come out squashed. Redraw once the chart is actually visible, and again once fonts load.
+function redrawLabels() { if (gd._fullLayout) Plotly.Plots.resize(gd); gd.__labelsRedrawn = true; }
+if (window.IntersectionObserver) {
+  new IntersectionObserver(function (entries, obs) {
+    if (entries.some(function (e) { return e.isIntersecting; })) { obs.disconnect(); setTimeout(redrawLabels, 50); }
+  }).observe(gd);
+}
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(redrawLabels);
 """
 
 
