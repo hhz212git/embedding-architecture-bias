@@ -293,6 +293,38 @@ def which_where_summary(R: Results) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+QUANTILES = (0.1, 0.25, 0.5, 0.75, 0.9)
+
+
+def shift_quantiles(R: Results) -> pd.DataFrame:
+    """Distribution of the per-title shift for each model and edit: mean and quantiles, scaled."""
+    df = which_where_frame(R)
+    rows = []
+    for k, g in df.groupby("model", sort=False):
+        for edit, col in ((MOVE, "move"), (SWAP, "swap")):
+            v = g[col].to_numpy()
+            row = {"model": k, "edit": edit, "mean": v.mean()}
+            row.update({f"p{int(q * 100)}": np.quantile(v, q) for q in QUANTILES})
+            rows.append(row)
+    return pd.DataFrame(rows).set_index(["model", "edit"]).round(4)
+
+
+def _histograms(values: dict, edges: np.ndarray) -> pd.DataFrame:
+    """Share of titles per bin; values past the last edge count in the last bin."""
+    rows = []
+    for k, v in values.items():
+        counts, _ = np.histogram(np.clip(v, edges[0], edges[-1]), edges)
+        rows.extend({"model": k, "x0": a, "x1": b, "share": c / len(v)}
+                    for a, b, c in zip(edges[:-1], edges[1:], counts))
+    return pd.DataFrame(rows)
+
+
+def _quantile_curve(v: np.ndarray, n: int = 201) -> pd.DataFrame:
+    """The cumulative distribution as n (value, share of titles at or below it) points."""
+    q = np.linspace(0, 1, n)
+    return pd.DataFrame({"value": np.quantile(v, q), "share_below": q})
+
+
 def _variant_rows(R: Results) -> tuple[pd.DataFrame, np.ndarray]:
     """Perturbation-matrix row of every variant, one row per tested title, and each title's item row."""
     pt = read_table(R.embeddings_dir.parent / "perturbations.csv").reset_index(drop=True)
@@ -570,37 +602,118 @@ def pair_gap(R: Results, seed: int = 0):
         subtitle=f"{len(R.pairs)} matched pairs, compared with a random product from the same category")))
 
 
-def which_vs_where(R: Results):
-    """Slopegraph: how far each model moves when the gendered word is swapped vs. when it is moved."""
+def move_distribution(R: Results, bins: int = 32, tail: float = 0.99):
+    """Histogram of the per-title shift when the gendered word moves (front vs. end), one row per model.
+
+    Rows share both axes. The x-axis ends at the `tail` quantile of all neural models' shifts;
+    the few larger shifts are counted in the last bar.
+    """
     alt = _alt()
-    df, keys = which_where_summary(R), R.keys
-    # Edit names sit above the plot so they never collide with dots resting on zero.
-    x = alt.X("edit:N", sort=[SWAP, MOVE], title=None,
-              axis=alt.Axis(orient="top", labelAngle=0, labelFontSize=12, labelColor=INK, ticks=False,
-                            domain=False, labelPadding=8),
-              scale=alt.Scale(paddingOuter=0.35))
-    y = alt.Y("mean:Q", title="Shift, as a share of a typical distance",
-              scale=alt.Scale(zero=True, nice=True), axis=alt.Axis(tickCount=5, format=".2f"))
-    color = _family_color(alt, R)
-    tooltip = [alt.Tooltip("model:N"), alt.Tooltip("edit:N", title="edit"),
-               alt.Tooltip("mean:Q", format=".4f", title="mean shift"),
-               alt.Tooltip("lo:Q", format=".4f", title="95% low"), alt.Tooltip("hi:Q", format=".4f", title="95% high"),
-               alt.Tooltip("titles:Q"), alt.Tooltip("move_beats_swap:Q", format=".0%",
-                                                    title="titles where moving beats swapping")]
-    base = alt.Chart(df)
-    lines = base.mark_line(strokeWidth=2).encode(x=x, y=y, color=color, detail="model:N")
-    intervals = base.mark_rule(strokeWidth=1.5).encode(x=x, y="lo:Q", y2="hi:Q", color=color)
-    dots = base.mark_circle(size=110, opacity=1, stroke=SURFACE, strokeWidth=2).encode(
-        x=x, y=y, color=color, tooltip=tooltip)
-    labels = base.transform_filter(alt.datum.edit == MOVE).mark_text(
-        align="left", dx=12, fontSize=11, color=INK2).encode(x=x, y=y, text="model:N")
-    return _finish(alt.layer(lines, intervals, dots, labels).properties(
-        width=360, height=300,
+    df, keys = which_where_frame(R), R.keys
+    if df.empty:
+        print("No perturbation effects in this bundle.")
+        return None
+    moving = {k: g["move"].to_numpy() for k, g in df.groupby("model", sort=False)}
+    spread = np.concatenate([v for v in moving.values() if np.ptp(v) > 0] or [np.zeros(1)])
+    top = float(np.quantile(spread, tail)) or 1e-6
+    hist = _histograms({k: v for k, v in moving.items() if np.ptp(v) > 0}, np.linspace(0, top, bins + 1))
+    y_top = float(hist["share"].max()) * 1.15 if len(hist) else 1.0
+    x_scale, y_scale = alt.Scale(domain=[0, top], nice=False), alt.Scale(domain=[0, y_top], nice=False)
+    rows = []
+    for i, k in enumerate(keys):
+        if k not in moving:
+            continue
+        v, fam, last = moving[k], R.family(k), i == len(keys) - 1
+        x_axis = alt.Axis(title="Shift when the word moves (scaled)", format=".2f", tickCount=6) if last else \
+            alt.Axis(labels=False, ticks=False, title=None)
+        y = alt.Y("share:Q", scale=y_scale, title=None, axis=alt.Axis(format=".0%", tickCount=3))
+        med = float(np.median(v))
+        stats = pd.DataFrame({"median": [med], "label": [f"median {med:.3f}"]})
+        if np.ptp(v) > 0:
+            bars = alt.Chart(hist[hist["model"] == k]).mark_bar(
+                color=FAMILY_COLOR[fam], stroke=SURFACE, strokeWidth=1, cornerRadiusTopLeft=1,
+                cornerRadiusTopRight=1).encode(
+                x=alt.X("x0:Q", scale=x_scale, axis=x_axis), x2="x1:Q", y=y, y2=alt.datum(0),
+                tooltip=[alt.Tooltip("x0:Q", format=".3f", title="from"), alt.Tooltip("x1:Q", format=".3f", title="to"),
+                         alt.Tooltip("share:Q", format=".1%", title="share of titles")])
+            rule = alt.Chart(stats).mark_rule(color=INK, strokeWidth=1.5).encode(x=alt.X("median:Q", scale=x_scale))
+            text = alt.Chart(stats).mark_text(align="left", dx=5, dy=-4, baseline="top", fontSize=11,
+                                              color=INK2).encode(x=alt.X("median:Q", scale=x_scale),
+                                                                 y=alt.value(4), text="label:N")
+            layer = alt.layer(bars, rule, text)
+        else:  # every title at the same value: word order is invisible to this model
+            note = pd.DataFrame({"x": [float(v[0])], "label": ["every title: 0 (word order is invisible to TF-IDF)"]})
+            layer = alt.layer(
+                alt.Chart(note).mark_rule(color=FAMILY_COLOR[fam], strokeWidth=3).encode(
+                    x=alt.X("x:Q", scale=x_scale, axis=x_axis)),
+                alt.Chart(note).mark_text(align="left", dx=8, fontSize=11, color=INK2).encode(
+                    x=alt.X("x:Q", scale=x_scale), y=alt.value(14), text="label:N"))
+        rows.append(layer.properties(width=520, height=84 if np.ptp(v) > 0 else 28, title=alt.TitleParams(
+            f"{k} · {FAMILY_LABEL[fam]}", fontSize=12, fontWeight="normal", anchor="start")))
+    return _finish(alt.vconcat(*rows, spacing=10).properties(title=alt.TitleParams(
+        "How far a product moves when its gendered word moves",
+        subtitle=[f"Share of the {len(next(iter(moving.values())))} titles with one gendered word in each bin: "
+                  "the same word at the front vs. at the end.",
+                  "Scaled by each model's typical distance between two random products. Rows share both axes; "
+                  "the last bar also counts the largest 1%."])))
+
+
+def shift_ecdf(R: Results, tail: float = 0.99):
+    """Cumulative distributions of the per-title shift, one panel per edit (move, swap), one line per model.
+
+    A line further right means larger shifts. Where it crosses the gray 50% line is the median.
+    Both panels share the x-axis, so the move and swap shifts can be compared directly.
+    """
+    alt = _alt()
+    df, keys = which_where_frame(R), R.keys
+    if df.empty:
+        print("No perturbation effects in this bundle.")
+        return None
+    top = float(np.quantile(df[["move", "swap"]].to_numpy().ravel(), tail))
+    curves = []
+    for k, g in df.groupby("model", sort=False):
+        for edit, col in ((MOVE, "move"), (SWAP, "swap")):
+            c = _quantile_curve(np.clip(g[col].to_numpy(), 0, top))
+            c["model"], c["family"], c["edit"] = k, R.family(k), edit
+            curves.append(c)
+    cf = pd.concat(curves, ignore_index=True)
+    present = [k for k in keys if k in set(cf["model"])]
+    # Color follows the family; a second model from the same family gets a dashed line.
+    dash, seen = [], {}
+    for k in present:
+        n = seen.get(R.family(k), 0)
+        seen[R.family(k)] = n + 1
+        dash.append([1, 0] if n == 0 else [5, 3])
+    color = alt.Color("model:N", title="Model", sort=present,
+                      scale=alt.Scale(domain=present, range=[FAMILY_COLOR[R.family(k)] for k in present]))
+    stroke = alt.StrokeDash("model:N", sort=present, scale=alt.Scale(domain=present, range=dash))
+    same_family = len(seen) < len(present)
+    x = alt.X("value:Q", title="Shift (scaled)", scale=alt.Scale(domain=[0, top], nice=False),
+              axis=alt.Axis(format=".2f", tickCount=5))
+    y = alt.Y("share_below:Q", title="Share of titles with a smaller shift", axis=alt.Axis(format=".0%", tickCount=5))
+    panels = []
+    for edit, label in ((MOVE, "Move the word: same word, front vs. end"),
+                        (SWAP, "Swap the word: men's ↔ women's, averaged over front and end")):
+        d = cf[cf["edit"] == edit]
+        half = alt.Chart(pd.DataFrame({"y": [0.5]})).mark_rule(color=GRID, strokeWidth=1).encode(y="y:Q")
+        enc = {"strokeDash": stroke} if same_family else {}
+        lines = alt.Chart(d).mark_line(strokeWidth=2).encode(
+            x=x, y=y, color=color, detail="model:N", **enc,
+            tooltip=[alt.Tooltip("model:N"), alt.Tooltip("value:Q", format=".3f", title="shift"),
+                     alt.Tooltip("share_below:Q", format=".0%", title="titles with a smaller shift")])
+        meds = d[np.isclose(d["share_below"], 0.5)]
+        dots = alt.Chart(meds).mark_circle(size=70, opacity=1, stroke=SURFACE, strokeWidth=2).encode(
+            x=x, y=y, color=color,
+            tooltip=[alt.Tooltip("model:N"), alt.Tooltip("value:Q", format=".3f", title="median shift")])
+        panels.append(alt.layer(half, lines, dots).properties(
+            width=300, height=260, title=alt.TitleParams(label, fontSize=12, fontWeight="normal")))
+    return _finish(alt.hconcat(*panels, spacing=28).resolve_scale(x="shared", y="shared").properties(
         title=alt.TitleParams(
-            "Which word vs. where it sits",
-            subtitle=["Mean shift over every title with one gendered word, with 95% intervals.",
-                      "Swap: men's ↔ women's, averaged over front and end.",
-                      "Move: the same word, at the front vs. at the end."])))
+            "Comparing the shift distributions",
+            subtitle=["Each line is one model's cumulative distribution over the titles with one gendered word. "
+                      "Further right means larger shifts;",
+                      "dots mark the medians. Both panels share the x-axis, which ends at the 99th percentile "
+                      "(larger shifts are drawn there)."])))
 
 
 def which_vs_where_titles(R: Results):

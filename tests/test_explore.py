@@ -88,6 +88,11 @@ def test_frames_have_the_expected_shape(tmp_path):
     summ = explore.which_where_summary(R)
     assert len(summ) == 2 * n and set(summ["edit"]) == {explore.SWAP, explore.MOVE}
     assert summ["move_beats_swap"].between(0, 1).all()
+    q = explore.shift_quantiles(R)
+    assert len(q) == 2 * n
+    assert (q.loc[("tfidf", explore.MOVE)] == 0).all()  # TF-IDF can't see word order
+    cols = ["p10", "p25", "p50", "p75", "p90"]
+    assert (q[cols].diff(axis=1).iloc[:, 1:] >= -1e-9).all().all()  # quantiles are ordered
 
     titles = len(R.effects["tfidf"])
     for edit in ("move", "swap"):
@@ -120,6 +125,6 @@ def test_charts_build_when_altair_is_installed(tmp_path):
     R = _results(tmp_path)
     for chart in (explore.overview(R), explore.maps(R), explore.maps(R, by="gender"), explore.agreement(R),
                   explore.gender_shift(R), explore.position_gap(R), explore.pair_gap(R),
-                  explore.which_vs_where(R), explore.which_vs_where_titles(R),
+                  explore.move_distribution(R), explore.shift_ecdf(R), explore.which_vs_where_titles(R),
                   explore.maps_movement(R), explore.maps_movement(R, edit="swap")):
         assert chart.to_dict()["$schema"].startswith("https://vega.github.io/schema/vega-lite/")
