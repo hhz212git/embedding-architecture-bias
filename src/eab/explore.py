@@ -895,26 +895,41 @@ def _segments(a: np.ndarray, b: np.ndarray) -> list:
     return out.tolist()
 
 
-# Turning any panel turns the others the same way, so the views stay comparable.
-_SYNC_CAMERAS = """
+# When a drag or scroll ends, every panel takes that panel's angle, so the views stay comparable.
+# The others follow on release, after the camera settles (Plotly eases it for a moment), rather
+# than during the drag: moving the other panels mid-drag fights the one being dragged.
+_SYNC_CAMERAS = r"""
 var gd = document.getElementById('{plot_id}');
-var busy = false;
-function syncCameras(ev) {
-  if (busy || !ev) return;
-  var key = Object.keys(ev).find(function (k) { return /^scene\\d*\\.camera/.test(k); });
-  if (!key) return;
-  var from = key.split('.')[0];
-  var cam = JSON.parse(JSON.stringify(gd._fullLayout[from].camera));
-  if (key === from + '.camera' && typeof ev[key] === 'object') cam = ev[key];
-  var update = {};
-  Object.keys(gd._fullLayout).forEach(function (s) {
-    if (/^scene\\d*$/.test(s) && s !== from) update[s + '.camera'] = cam;
-  });
+var dragging = null, pending = null, timer = null, busy = false;
+function sceneIds() {
+  return Object.keys(gd._fullLayout).filter(function (s) { return /^scene\d*$/.test(s); });
+}
+function sourceOf(ev) {
+  var key = Object.keys(ev || {}).find(function (k) { return /^scene\d*\.camera/.test(k); });
+  return key ? key.split('.')[0] : null;
+}
+function syncTo(src) {
+  var scene = gd._fullLayout[src] && gd._fullLayout[src]._scene;
+  if (!scene || !scene.getCamera) return;
+  var cam = scene.getCamera(), update = {};
+  sceneIds().forEach(function (s) { update[s + '.camera'] = cam; });
   busy = true;
   Plotly.relayout(gd, update).then(function () { busy = false; }, function () { busy = false; });
 }
-gd.on('plotly_relayouting', syncCameras);
-gd.on('plotly_relayout', syncCameras);
+gd.on('plotly_relayouting', function (ev) {  // a drag is under way: remember where it started
+  var from = sourceOf(ev);
+  if (from && !dragging) dragging = from;
+  clearTimeout(timer);
+});
+gd.on('plotly_relayout', function (ev) {
+  var from = sourceOf(ev);
+  if (busy || !from) return;
+  pending = dragging || from;  // the pointer may be released over a different panel
+  dragging = null;
+  clearTimeout(timer);
+  timer = setTimeout(function () { syncTo(pending); }, 300);
+});
+window.addEventListener('mouseup', function () { setTimeout(function () { dragging = null; }, 0); });
 """
 
 
@@ -922,11 +937,11 @@ def maps_movement_3d(R: Results, edit: str = "move", models: list | None = None,
                      path: str | None = None, method: str = "umap"):
     """The movement maps in 3D: one rotatable panel per model.
 
-    Drag to rotate (every panel turns together), scroll to zoom, hover a dot for the title, and
-    click a legend entry to hide that wording. Ends are placed and shaded as in maps_movement:
-    ○ before the edit, ● after, darker = a bigger shift in the embedding, on one scale for every
-    panel. The 3D layouts come from coords_3d (a minute or two the first time). path= also writes
-    a standalone HTML file that opens in any browser.
+    Drag to rotate (the other panels take the same angle when you let go), scroll to zoom, hover a
+    dot for the title, and click a legend entry to hide that wording. Ends are placed and shaded
+    as in maps_movement: ○ before the edit, ● after, darker = a bigger shift in the embedding, on
+    one scale for every panel. The 3D layouts come from coords_3d (a minute or two the first
+    time). path= also writes a standalone HTML file that opens in any browser.
     """
     import plotly.graph_objects as go
     import plotly.io as pio
@@ -1019,7 +1034,7 @@ def maps_movement_3d(R: Results, edit: str = "move", models: list | None = None,
         heading = "How gendered titles move when men's ↔ women's is swapped, in 3D"
         what = "○ title as listed → ● gendered word swapped"
     sub = (f"{what}. Darker = moved more in the embedding, on one scale for every panel.<br>"
-           "Drag to rotate (all panels turn together), scroll to zoom, hover a dot for the title.<br>"
+           "Drag to rotate (the other panels follow when you let go), scroll to zoom, hover a dot for the title.<br>"
            "Line length is not the shift: each end is placed among the title's 10 nearest products.")
     TOP = 215  # px above the panels: heading, menu, panel titles
     fig.update_scenes(xaxis_visible=False, yaxis_visible=False, zaxis_visible=False, bgcolor=SURFACE,
@@ -1031,7 +1046,9 @@ def maps_movement_3d(R: Results, edit: str = "move", models: list | None = None,
         title=dict(text=f"{heading}<br><span style='font-size:12px;color:{INK2}'>{sub}</span>",
                    x=0.01, xanchor="left", xref="paper", y=1.0, yref="container", yanchor="top",
                    pad=dict(t=14), font=dict(size=16, color=INK)),
-        legend=dict(orientation="h", x=0.01, y=-0.01, yanchor="top", font=dict(color=INK2)),
+        # Fixed entry widths: a chart drawn while scrolled out of view measures its text as 0 wide.
+        legend=dict(orientation="h", x=0.01, y=-0.01, yanchor="top", font=dict(color=INK2),
+                    entrywidth=210, entrywidthmode="pixels"),
         hoverlabel=dict(bgcolor="white", bordercolor=GRID, font=dict(color=INK, size=12)),
         updatemenus=[dict(buttons=buttons, direction="down", x=0.0, xanchor="left", yanchor="middle",
                           y=1 + 112 / (height - TOP - 36),  # under the heading, above the panel titles
