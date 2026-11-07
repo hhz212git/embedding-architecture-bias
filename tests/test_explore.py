@@ -104,6 +104,10 @@ def test_frames_have_the_expected_shape(tmp_path):
     tf = mv[mv["model"] == "tfidf"]
     assert np.allclose(tf[["x_from", "y_from"]].to_numpy(), tf[["x_to", "y_to"]].to_numpy())  # word order is invisible
     assert (tf["neighbors_changed"] == 0).all()
+    assert np.allclose(tf["shift"], 0, atol=1e-6)
+    # The map's shift is the same number the move distributions use.
+    both = mv.merge(explore.which_where_frame(R)[["model", "row", "move"]], on=["model", "row"])
+    assert len(both) == len(mv) and np.allclose(both["shift"], both["move"], atol=1e-5)
     with pytest.raises(ValueError):
         explore.movement_frame(R, edit="shuffle")
     assert explore.default_category(R) in set(R.items["category"])

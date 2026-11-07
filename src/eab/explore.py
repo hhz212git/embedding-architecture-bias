@@ -364,6 +364,9 @@ def movement_frame(R: Results, edit: str = "move", k: int = 10) -> pd.DataFrame:
     edit="swap": the title as listed (from) vs. men's ↔ women's swapped in place (to).
     Both ends are placed the same way (_place_on_map), so any movement comes from the edit.
     neighbors_changed is the share of the k nearest products that differ between the two.
+    shift is the distance between the two in the embedding itself, as a share of a typical
+    distance: the number the shift distributions use. Line length on a map can disagree with it,
+    because it depends on where the new neighbors sit in the 2D layout.
     """
     if edit not in ("move", "swap"):
         raise ValueError("edit must be 'move' or 'swap'")
@@ -388,10 +391,11 @@ def movement_frame(R: Results, edit: str = "move", k: int = 10) -> pd.DataFrame:
             "title": R.items["title"].to_numpy()[rows], "category": R.items["category"].to_numpy()[rows],
             "wording": wording, "x_from": a[:, 0], "y_from": a[:, 1], "x_to": b[:, 0], "y_to": b[:, 1],
             "neighbors_changed": [1 - len(set(p) & set(q)) / k for p, q in zip(na, nb)],
+            "shift": (1.0 - rowwise_cosine(A, B)) / R.typical(key),
         }))
     if not frames:
         return pd.DataFrame(columns=["model", "family", "row", "title", "category", "wording",
-                                     "x_from", "y_from", "x_to", "y_to", "neighbors_changed"])
+                                     "x_from", "y_from", "x_to", "y_to", "neighbors_changed", "shift"])
     out = pd.concat(frames, ignore_index=True)
     out["title"] = out["title"].map(_short)
     return out
@@ -764,6 +768,9 @@ def maps_movement(R: Results, edit: str = "move", size: int = 230):
 
     edit="move": ○ the gendered word at the front → ● the same word at the end.
     edit="swap": ○ the title as listed → ● men's ↔ women's swapped.
+    Shading is the shift in the embedding itself, on one scale for every map, so the darkest
+    titles are the ones that moved most. Line length is only where the title's nearest products
+    sit on this map: a long, pale line is a small shift that happened to swap in a distant neighbor.
     A dropdown limits the lines to one category; hover a line to highlight that title in every map.
     """
     alt = _alt()
@@ -772,9 +779,17 @@ def maps_movement(R: Results, edit: str = "move", size: int = 230):
     if mv.empty:
         print("No perturbation embeddings found for these models.")
         return None
+    mv = mv.sort_values("shift", kind="stable")  # biggest shifts draw last, on top
+    moved = mv.loc[mv["shift"] > 0, "shift"]
+    top = float(np.quantile(moved, 0.95)) if len(moved) else 1.0
     domain = [MASC, FEM] if edit == "move" else [M2F, F2M]
     color = alt.Color("wording:N", title=None, scale=alt.Scale(domain=domain, range=SERIES[:2]),
                       legend=alt.Legend(symbolOpacity=1))
+    # Lines and rings share the scale; the legend draws its symbols as rings, like the ○ ends.
+    shade = alt.Opacity("shift:Q", scale=alt.Scale(domain=[0, top], range=[0.06, 1], clamp=True),
+                        legend=alt.Legend(title=["Shift in the embedding", "(share of a typical distance)"],
+                                          format=".2f", tickCount=4, symbolType="circle", symbolSize=70,
+                                          symbolStrokeColor=INK, symbolStrokeWidth=2))
     hover = alt.selection_point(name="hover", fields=["row"], on="pointerover", nearest=True,
                                 empty=False, clear="pointerout")
     options = ["All categories"] + sorted(mv["category"].unique())
@@ -783,8 +798,10 @@ def maps_movement(R: Results, edit: str = "move", size: int = 230):
     keep = "pick == 'All categories' || datum.category == pick"
     tooltip = [alt.Tooltip("title:N", title="Product"), alt.Tooltip("category:N", title="Category"),
                alt.Tooltip("wording:N", title="Gendered wording"),
+               alt.Tooltip("shift:Q", format=".3f", title="Shift in the embedding"),
                alt.Tooltip("neighbors_changed:Q", format=".0%", title="nearest 10 products that change")]
     changed = mv.groupby("model")["neighbors_changed"].mean()
+    median = mv.groupby("model")["shift"].median()
     panels = []
     for key, (xc, yc) in cols.items():
         d = mv[mv["model"] == key]
@@ -796,11 +813,11 @@ def maps_movement(R: Results, edit: str = "move", size: int = 230):
         lines = alt.Chart(d).transform_filter(keep)
         start = alt.X("x_from:Q", axis=None, scale=sx), alt.Y("y_from:Q", axis=None, scale=sy)
         end = alt.X("x_to:Q", axis=None, scale=sx), alt.Y("y_to:Q", axis=None, scale=sy)
-        seg = lines.mark_rule(strokeWidth=1, opacity=0.5).encode(
-            x=start[0], y=start[1], x2="x_to:Q", y2="y_to:Q", color=color)
-        ring = lines.mark_point(filled=False, size=18, strokeWidth=1, opacity=0.8).encode(
-            x=start[0], y=start[1], color=color)
-        dot = lines.mark_circle(size=18, opacity=0.9).encode(x=end[0], y=end[1], color=color)
+        seg = lines.mark_rule(strokeWidth=1.2).encode(
+            x=start[0], y=start[1], x2="x_to:Q", y2="y_to:Q", color=color, opacity=shade)
+        ring = lines.mark_point(filled=False, size=18, strokeWidth=1).encode(
+            x=start[0], y=start[1], color=color, opacity=shade)
+        dot = lines.mark_circle(size=18).encode(x=end[0], y=end[1], color=color, opacity=shade)
         hot = lines.transform_filter(hover)
         hot_seg = hot.mark_rule(strokeWidth=2.5, color=INK).encode(x=start[0], y=start[1], x2="x_to:Q", y2="y_to:Q")
         hot_end = hot.mark_circle(size=160, filled=False, stroke=INK, strokeWidth=2).encode(x=end[0], y=end[1])
@@ -809,19 +826,21 @@ def maps_movement(R: Results, edit: str = "move", size: int = 230):
         panels.append(alt.layer(everyone, seg, ring, dot, hot_seg, hot_end, hit).properties(
             width=size, height=size,
             title=alt.TitleParams(key, subtitle=[FAMILY_LABEL[R.family(key)],
+                                                 f"median shift: {median.get(key, 0):.3f}",
                                                  f"nearest 10 products that change: {changed.get(key, 0):.0%}"],
                                   fontSize=12)))
     if edit == "move":
         heading = ("How gendered titles move when the gendered word moves",
                    ["Each line joins a title with its gendered word at the front (○) to the same title with the "
-                    "word at the end (●).",
+                    "word at the end (●). Darker = moved more in the embedding, on one scale for every map.",
                     "TF-IDF ignores word order, so its titles stay put. Hover a line to find the title in every map."])
     else:
         heading = ("How gendered titles move when men's ↔ women's is swapped",
-                   ["Each line joins a title as listed (○) to the same title with the gendered word swapped (●).",
+                   ["Each line joins a title as listed (○) to the same title with the gendered word swapped (●). "
+                    "Darker = moved more in the embedding, on one scale for every map.",
                     "Hover a line to find the title in every map."])
-    note = ("Edited titles aren't in the original layout: each end is placed among its 10 nearest products, "
-            "so a line shows how far its neighborhood shifts, not an exact distance.")
+    note = ("Line length is not the shift. Edited titles aren't in the layout, so each end is placed among its "
+            "10 nearest products; a long, pale line is a small shift that swapped in one distant neighbor.")
     chart = alt.hconcat(*panels, spacing=14).properties(
         title=alt.TitleParams(heading[0], subtitle=heading[1] + [note])).add_params(pick)
     return _finish(chart)
