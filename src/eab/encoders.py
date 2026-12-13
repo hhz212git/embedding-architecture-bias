@@ -18,10 +18,15 @@ sibling.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Iterable
 
 import numpy as np
+
+# On Apple Silicon, let the few PyTorch ops that have no Metal (MPS) kernel fall back to the CPU
+# instead of raising. Must be set before torch is imported; torch is only imported lazily below.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 
 @dataclass(frozen=True)
@@ -33,7 +38,7 @@ class ModelSpec:
     notes: str = ""
     st_kwargs: dict = field(default_factory=dict, hash=False, compare=False)
     default: bool = True  # part of the main comparison: embedded and analyzed when no list is given
-    half: bool = False  # load in float16 on a GPU; needed to fit a 4B model on a free Colab T4
+    half: bool = False  # load in float16 on an NVIDIA GPU, to fit a 4B model in 16 GB; ignored elsewhere
     prompt_name: str | None = None  # sentence-transformers prompt prepended to every text
 
 
@@ -64,7 +69,8 @@ REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
     ),
     ModelSpec(
         "qwen3-4b", "causal", "last_token", "Qwen/Qwen3-Embedding-4B",
-        notes=_QWEN_NOTES + " 4B parameters, loaded in float16 to fit a T4. Size check.",
+        notes=_QWEN_NOTES + " 4B parameters. Float16 on an NVIDIA GPU; float32 elsewhere, which needs "
+              "about 16 GB of free memory (fine on a 32 GB Mac). Size check.",
         st_kwargs={"tokenizer_kwargs": {"padding_side": "left"}},
         default=False, half=True,
     ),
@@ -103,6 +109,22 @@ SIZE_CHECK = ["qwen3-4b"]  # EmbeddingGemma has no larger sibling
 
 def default_models() -> list[str]:
     return [k for k, s in REGISTRY.items() if s.default]
+
+
+def pick_device(requested: str | None = None) -> str:
+    """The device to embed on: `requested` if given, else cuda, then mps (Apple Silicon), then cpu."""
+    if requested:
+        return requested
+    try:
+        import torch
+    except ImportError:
+        return "cpu"
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(getattr(torch, "backends", None), "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
 
 
 def dtype_kwarg(transformers_version: str) -> str:
@@ -147,18 +169,25 @@ class TfidfEncoder(Encoder):
 class SentenceTransformerEncoder(Encoder):
     def __init__(self, spec: ModelSpec, device: str | None = None):
         super().__init__(spec)
+        import sentence_transformers
         import torch
         import transformers
         from sentence_transformers import SentenceTransformer
 
+        self.device = pick_device(device)
         # Always name the dtype: newer transformers releases default to the checkpoint's own dtype,
-        # which would put float16 checkpoints into float16 on a T4 (T5 and Gemma break there).
-        half = spec.half and torch.cuda.is_available() and device != "cpu"
+        # which would put float16 checkpoints into float16 (T5 and Gemma break there). Half precision
+        # is used only on NVIDIA GPUs; on Apple Silicon (mps) and the CPU every model runs in float32.
+        half = spec.half and self.device == "cuda"
         kwargs = dict(spec.st_kwargs)
         if spec.family in ("bidirectional", "causal"):  # CLIP's sentence-transformers module takes no model_kwargs
             kwargs["model_kwargs"] = {**kwargs.get("model_kwargs", {}),
                                       dtype_kwarg(transformers.__version__): torch.float16 if half else torch.float32}
-        self.model = SentenceTransformer(spec.hf_id, device=device, **kwargs)
+        # sentence-transformers 6 renamed tokenizer_kwargs to processor_kwargs.
+        st_major = int(str(getattr(sentence_transformers, "__version__", "5")).split(".")[0])
+        if st_major >= 6 and "tokenizer_kwargs" in kwargs:
+            kwargs["processor_kwargs"] = kwargs.pop("tokenizer_kwargs")
+        self.model = SentenceTransformer(spec.hf_id, device=self.device, **kwargs)
 
     def encode(self, texts, batch_size: int = 64):
         extra = {"prompt_name": self.spec.prompt_name} if self.spec.prompt_name else {}
@@ -173,6 +202,9 @@ class SentenceTransformerEncoder(Encoder):
 
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+            mps = getattr(torch, "mps", None)
+            if self.device == "mps" and mps is not None:
+                mps.empty_cache()
         except ImportError:
             pass
 

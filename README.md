@@ -4,7 +4,7 @@ W209 Information Visualization final project — Howard Zhang, Eduardo Belluti, 
 
 Do embedding models built on different attention architectures represent the same products differently? We embed Amazon UK product titles with a bag-of-words control, a bidirectional encoder, and a causal decoder, then build an interactive visualization that makes the differences visible: where each model places a product, who its neighbors are, and how far it moves when a single gendered word changes or moves.
 
-[Colab runner](https://colab.research.google.com/github/hhz212git/embedding-architecture-bias/blob/main/notebooks/colab_runner.ipynb) (runs the pipeline) · [Explore notebook](https://colab.research.google.com/github/hhz212git/embedding-architecture-bias/blob/main/notebooks/explore.ipynb) (charts of the results)
+Everything runs locally: an NVIDIA GPU, an Apple Silicon Mac (Metal, `mps`) or the CPU. `make all` runs the pipeline; `notebooks/explore.ipynb` charts the results.
 
 ## The experiment
 
@@ -13,7 +13,7 @@ Do embedding models built on different attention architectures represent the sam
 | `tfidf` | lexical (no attention) | none | — | scikit-learn TF-IDF, unigrams | control |
 | `embeddinggemma-300m` | bidirectional | mean | 0.3B | google/embeddinggemma-300m (gated; document prompt) | main comparison |
 | `qwen3-0.6b` | causal | last token | 0.6B | Qwen/Qwen3-Embedding-0.6B | main comparison |
-| `qwen3-4b` | causal | last token | 4B | Qwen/Qwen3-Embedding-4B (float16 on a T4) | size check |
+| `qwen3-4b` | causal | last token | 4B | Qwen/Qwen3-Embedding-4B (float16 on NVIDIA GPUs, float32 elsewhere) | size check |
 | `clip-b32` | multimodal (stretch) | end-of-text | — | sentence-transformers/clip-ViT-B-32 | stretch |
 
 Both neural models in the main comparison are recent (2025), trained specifically to produce embeddings, and close in size. EmbeddingGemma started from a Gemma 3 decoder and was converted into a bidirectional encoder, so every token sees every other token; Qwen3-Embedding is a decoder that reads left to right. Each is used as its authors intend for documents: EmbeddingGemma with its document prompt (`title: none | text: `), Qwen3 with no instruction. The size check adds Qwen3-Embedding-4B; EmbeddingGemma has no larger sibling. Earlier lineups (`st5-large`, `st5-xl`, `mpnet`, `bge-base`) stay in the registry so those results can be reproduced.
@@ -42,48 +42,70 @@ src/eab/          the pipeline as a package; all real logic lives here
   pipeline.py     the three stages: build_sample, embed, analyze
   explore.py      Altair charts and tables for the explore notebook
 scripts/          command-line wrappers for each stage
-notebooks/        colab_runner.ipynb (pipeline), explore.ipynb (charts); experiments go in notebooks/scratch/ (ignored)
+notebooks/        run_pipeline.ipynb (pipeline, step by step), explore.ipynb (charts); experiments go in notebooks/scratch/ (ignored)
 configs/          curated category list
 tests/            CPU-only tests, no model downloads
 viz/              front end; viz/data/ holds the committed bundle
+Makefile          one target per stage: make data, sample, embed, analyze, all, test
+.env.example      template for .env (tokens and data location; .env is gitignored)
 ```
 
 ## Where things run and where data lives
 
-Code lives in this repo. Raw data and embedding matrices live on Google Drive under `MyDrive/embedding-architecture-bias/`, because they are too big for git and need to survive Colab disconnects. The only data committed is the small bundle in `viz/data/` that the front end loads.
+Code lives in this repo. Raw data and embedding matrices live under `data/` (gitignored), or wherever `EAB_DATA_ROOT` points, because they are too big for git. The only data committed is the small bundle in `viz/data/` that the front end loads.
 
-The embed stage needs a GPU and runs in Colab. Sampling and analysis run anywhere.
+The embed stage picks its device automatically: an NVIDIA GPU (`cuda`), then Apple Silicon (`mps`), then the CPU. On Apple Silicon every model runs in float32; float16 is used only on NVIDIA GPUs. The main comparison (TF-IDF, EmbeddingGemma-300M, Qwen3-Embedding-0.6B) fits easily on any recent Mac. The `qwen3-4b` size check needs about 16 GB of free memory in float32. Sampling and analysis run on the CPU.
 
-## One-time setup (each person)
+## Setup (once per machine)
 
-1. **Repo access.** Howard adds you as a collaborator.
-2. **GitHub token.** github.com → Settings → Developer settings → Personal access tokens. Create a fine-grained token for this repository with Contents set to read and write. If GitHub won't offer this repository (fine-grained tokens can't always reach a repo owned by another personal account), create a classic token with the `repo` scope instead.
-3. **Kaggle token.** kaggle.com → Settings → API → Generate New Token. Copy it right away; it is shown once.
-4. **Hugging Face token.** EmbeddingGemma is gated: sign in at huggingface.co, open google/embeddinggemma-300m and accept Google's license, then create a read token under Settings → Access Tokens.
-5. **Colab Secrets** (key icon in Colab's left sidebar, notebook access on): `GITHUB_TOKEN`, `KAGGLE_API_TOKEN`, `HF_TOKEN`, and optionally `GIT_NAME` / `GIT_EMAIL`. An older `KAGGLE_USERNAME` + `KAGGLE_KEY` pair from a kaggle.json file also works.
-6. **Shared data (optional).** To reuse one set of embeddings, Howard shares the Drive folder and the others add a shortcut to it in My Drive, so the same `DATA_ROOT` path works for everyone.
+Python 3.10 or newer. The commands below have no inline comments on purpose: zsh, the default macOS shell, doesn't treat `#` as a comment when you paste commands, so a trailing comment would be passed to the command as arguments.
 
-Never paste a token into a notebook cell or commit one. Secrets keep them out of the notebook file.
+```bash
+cd embedding-architecture-bias
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[all]"
+make test
+cp .env.example .env
+```
+
+`pip install -e ".[all]"` brings in torch, sentence-transformers, UMAP, Altair, a Jupyter kernel and the Kaggle CLI. `make test` runs on the CPU and downloads nothing. Then open `.env` and fill it in:
+
+1. **Kaggle token.** kaggle.com → Settings → API → Generate New Token, saved as `KAGGLE_API_TOKEN`. A token at `~/.kaggle/access_token` or an older `~/.kaggle/kaggle.json` also works.
+2. **Hugging Face token.** EmbeddingGemma is gated: sign in at huggingface.co, open google/embeddinggemma-300m and accept Google's license, then create a read token under Settings → Access Tokens and save it as `HF_TOKEN`. Running `hf auth login` once instead also works.
+3. **Data location (optional).** `EAB_DATA_ROOT` keeps data outside the repo, for example on an external drive or in a synced Google Drive folder that already holds earlier runs.
+
+Never paste a token into code, a notebook cell or a commit.
+
+In VS Code, pick `.venv` as the Python interpreter and as the kernel for the notebooks.
 
 ## Running
 
-**Colab:** open `notebooks/colab_runner.ipynb` and Run all. Each model's embeddings are cached on Drive, so rerunning after a disconnect skips finished models.
+```bash
+source .venv/bin/activate
+make data
+make categories
+make sample
+make embed
+make analyze
+```
 
-**Explore:** open `notebooks/explore.ipynb` and Run all. It reads the runner's output from Drive and draws the charts; a CPU runtime is enough. Distances are compared across models only after dividing by each model's typical distance between two random products, because some models crowd every embedding together.
+| target | what it does |
+|---|---|
+| `make data` | downloads the Amazon UK dataset (once) |
+| `make categories` | lists item counts and the share of single-gender titles per category |
+| `make sample` | builds the sample from `configs/categories.txt` if it exists, else 20 random categories |
+| `make embed` | embeds with each model; finished models are cached and skipped on a rerun |
+| `make analyze` | computes metrics, layouts and the viz bundle |
 
-**Locally (CPU):**
+`make all` runs data, sample, embed and analyze in order. Choose models with `MODELS="tfidf qwen3-0.6b"`, force a device with `DEVICE=cpu`, or call the scripts directly:
 
 ```bash
-pip install -e ".[dev]"            # add ,data,neural,umap for the full stack
-pytest -q
-python scripts/download_data.py     # needs KAGGLE_API_TOKEN; saves to ./data/raw/amazon_uk
-python scripts/list_categories.py
-python scripts/build_sample.py --categories configs/categories.txt
-python scripts/embed.py --model tfidf
+python scripts/embed.py --model qwen3-4b --force
 python scripts/analyze.py --model tfidf --projection pca
 ```
 
-Set `EAB_DATA_ROOT` to keep data somewhere other than `./data`.
+`notebooks/run_pipeline.ipynb` runs the same stages one cell at a time. **Explore:** open `notebooks/explore.ipynb` and run all; it reads the pipeline's output from the data root. Distances are compared across models only after dividing by each model's typical distance between two random products, because some models crowd every embedding together.
 
 ## Adding a model
 
@@ -99,7 +121,7 @@ Add one `ModelSpec` to `REGISTRY` in `src/eab/encoders.py` with its family and p
 
 - [ ] Curate `configs/categories.txt` using `list_categories.py`
 - [ ] Check whether the dataset splits clothing into men's/women's categories; if so use `--pairs-across-categories`
-- [x] First full run on a Colab T4
+- [x] First full run (Colab T4, before the move to local runs)
 - [x] Exploratory charts in the notebook (`explore.ipynb`)
 - [ ] Rerun with the new lineup (EmbeddingGemma-300M vs. Qwen3-Embedding-0.6B)
 - [ ] Size check: add `qwen3-4b` to `MODELS` in the runner

@@ -1,6 +1,6 @@
 # Data
 
-Nothing in this folder except this file is committed. When running locally, the pipeline uses it as the data root unless `EAB_DATA_ROOT` points elsewhere. In Colab the data root is `MyDrive/embedding-architecture-bias/` on Google Drive.
+Nothing in this folder except this file is committed. The pipeline uses it as the data root unless `EAB_DATA_ROOT` (in your shell or the repo's `.env`) points elsewhere.
 
 ```
 raw/amazon_uk/            Kaggle: asaniczka/amazon-uk-products-dataset-2023

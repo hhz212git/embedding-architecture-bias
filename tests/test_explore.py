@@ -43,7 +43,7 @@ def _results(tmp_path):
     return explore.load(data_root=tmp_path, analyze_if_missing=False)
 
 
-def test_load_finds_the_drive_copy_of_the_bundle(tmp_path):
+def test_load_finds_the_data_root_copy_of_the_bundle(tmp_path):
     R = _results(tmp_path)
     assert R.keys == ["tfidf", "embeddinggemma-300m", "qwen3-0.6b"]
     assert (tmp_path / "interim" / "viz" / "items.json").exists()

@@ -4,7 +4,7 @@ import argparse
 
 import pandas as pd
 
-from eab import pipeline
+from eab import paths, pipeline
 from eab.encoders import REGISTRY, default_models
 
 
@@ -18,6 +18,7 @@ def main() -> None:
                                         "(default: the first bidirectional model)")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
+    paths.load_env()
     table = pipeline.analyze(k=a.k, projection=a.projection, reference=a.reference, seed=a.seed,
                              models=a.model)
     with pd.option_context("display.width", 160, "display.max_columns", 20):

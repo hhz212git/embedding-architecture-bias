@@ -19,6 +19,7 @@ def main() -> None:
                     help="search gendered pairs across categories (use if categories are themselves gendered)")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
+    paths.load_env()
 
     cats = None
     if a.categories:

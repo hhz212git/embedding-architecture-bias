@@ -13,6 +13,7 @@ def main() -> None:
     ap.add_argument("--raw", type=Path, help="CSV or folder (default: <data root>/raw/amazon_uk)")
     ap.add_argument("--top", type=int, default=60)
     a = ap.parse_args()
+    paths.load_env()
 
     df = tag_gender(clean_titles(load_amazon_uk(a.raw or paths.raw_dir() / "amazon_uk")))
     single = df["gender_marker"].isin(["masculine", "feminine"])

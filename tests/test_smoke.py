@@ -197,7 +197,7 @@ def test_embed_refuses_non_finite_vectors(tmp_path, monkeypatch):
     assert not (emb / "tfidf.npy").exists() and not (emb / "tfidf.npz").exists()
 
 
-def _fake_sentence_transformers(monkeypatch, cuda: bool):
+def _fake_sentence_transformers(monkeypatch, cuda: bool, mps: bool = False, st_version: str = "5.1.0"):
     """Stand-ins for torch, transformers and sentence-transformers that record how a model is used."""
     import sys
     import types
@@ -207,16 +207,22 @@ def _fake_sentence_transformers(monkeypatch, cuda: bool):
     class FakeST:
         def __init__(self, hf_id, device=None, **kwargs):
             calls["init"] = {"hf_id": hf_id, **kwargs}
+            calls["device"] = device
 
         def encode(self, texts, **kwargs):
             calls["encode"] = kwargs
             return np.ones((len(texts), 4), dtype=np.float32)
 
-    torch = types.SimpleNamespace(float16="float16", float32="float32",
-                                  cuda=types.SimpleNamespace(is_available=lambda: cuda, empty_cache=lambda: None))
+    torch = types.SimpleNamespace(
+        float16="float16", float32="float32",
+        cuda=types.SimpleNamespace(is_available=lambda: cuda, empty_cache=lambda: None),
+        backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: mps)),
+        mps=types.SimpleNamespace(empty_cache=lambda: None),
+    )
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "transformers", types.SimpleNamespace(__version__="4.57.1"))
-    monkeypatch.setitem(sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=FakeST))
+    monkeypatch.setitem(sys.modules, "sentence_transformers",
+                        types.SimpleNamespace(SentenceTransformer=FakeST, __version__=st_version))
     return calls
 
 
@@ -242,3 +248,61 @@ def test_half_precision_only_on_a_gpu(monkeypatch):
     calls = _fake_sentence_transformers(monkeypatch, cuda=False)
     load_encoder("qwen3-4b")
     assert calls["init"]["model_kwargs"] == {"torch_dtype": "float32"}
+
+
+def test_apple_silicon_uses_mps_in_full_precision(monkeypatch):
+    from eab.encoders import load_encoder
+
+    calls = _fake_sentence_transformers(monkeypatch, cuda=False, mps=True)
+    enc = load_encoder("qwen3-4b")
+    assert enc.device == calls["device"] == "mps"
+    assert calls["init"]["model_kwargs"] == {"torch_dtype": "float32"}  # float16 only on NVIDIA GPUs
+    enc.close()
+
+
+def test_device_order_and_explicit_choice(monkeypatch):
+    from eab.encoders import load_encoder, pick_device
+
+    _fake_sentence_transformers(monkeypatch, cuda=True, mps=True)
+    assert pick_device() == "cuda"
+    assert pick_device("cpu") == "cpu"
+    calls = _fake_sentence_transformers(monkeypatch, cuda=True)
+    load_encoder("qwen3-4b", device="cpu")
+    assert calls["device"] == "cpu"
+    assert calls["init"]["model_kwargs"] == {"torch_dtype": "float32"}
+    _fake_sentence_transformers(monkeypatch, cuda=False)
+    assert pick_device() == "cpu"
+
+
+def test_env_file_fills_missing_variables_only(tmp_path, monkeypatch):
+    from eab import paths
+
+    env = tmp_path / ".env"
+    env.write_text("# tokens\nexport EAB_TEST_A=one\nEAB_TEST_B='two words'\nEAB_TEST_C=\"kept\"\nnot a setting\n")
+    monkeypatch.delenv("EAB_TEST_A", raising=False)
+    monkeypatch.delenv("EAB_TEST_B", raising=False)
+    monkeypatch.setenv("EAB_TEST_C", "from shell")
+    assert sorted(paths.load_env(env)) == ["EAB_TEST_A", "EAB_TEST_B"]
+    import os
+
+    assert os.environ["EAB_TEST_A"] == "one" and os.environ["EAB_TEST_B"] == "two words"
+    assert os.environ["EAB_TEST_C"] == "from shell"
+    assert paths.load_env(tmp_path / "missing.env") == []
+
+
+def test_data_root_defaults_to_repo_data(monkeypatch, tmp_path):
+    from eab import paths
+
+    monkeypatch.delenv("EAB_DATA_ROOT", raising=False)
+    assert paths.data_root() == paths.REPO_ROOT / "data"
+    monkeypatch.setenv("EAB_DATA_ROOT", str(tmp_path))
+    assert paths.data_root() == tmp_path
+
+
+def test_tokenizer_settings_use_the_new_name_on_sentence_transformers_6(monkeypatch):
+    from eab.encoders import load_encoder
+
+    calls = _fake_sentence_transformers(monkeypatch, cuda=False, st_version="6.3.0")
+    load_encoder("qwen3-0.6b")
+    assert calls["init"]["processor_kwargs"] == {"padding_side": "left"}
+    assert "tokenizer_kwargs" not in calls["init"]

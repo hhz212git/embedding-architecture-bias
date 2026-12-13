@@ -1,11 +1,11 @@
 """The three pipeline stages. scripts/*.py are thin command-line wrappers.
 
   build_sample  full catalog -> sample.csv, pairs.csv, perturbations.csv   (CPU)
-  embed         sample + perturbations -> one matrix pair per model        (GPU)
+  embed         sample + perturbations -> one matrix pair per model        (GPU, Apple Silicon or CPU)
   analyze       matrices -> metrics, aligned 2D layouts, viz bundle         (CPU)
 
 Stages communicate only through files under the data root, so each can be
-rerun on its own and a Colab disconnect never costs more than one model.
+rerun on its own and an interrupted run never costs more than one model.
 """
 
 from __future__ import annotations
@@ -96,6 +96,8 @@ def embed(models: list[str] | None = None, batch_size: int = 64, force: bool = F
             continue
         t0 = time.time()
         enc = load_encoder(key, device=device)
+        used = getattr(enc, "device", "cpu")
+        print(f"[{key}] embedding on {used}")
         enc.fit(sample["title"])
         X = enc.encode(sample["title"], batch_size=batch_size)
         P = enc.encode(perturb["text"], batch_size=batch_size) if len(perturb) else None
@@ -108,7 +110,7 @@ def embed(models: list[str] | None = None, batch_size: int = 64, force: bool = F
         if P is not None:
             save_matrix(out_dir / f"{key}__perturb", P)
         meta = {**asdict(REGISTRY[key]), "n_items": int(X.shape[0]), "dim": int(X.shape[1]),
-                "n_perturbations": int(len(perturb)), "seconds": round(time.time() - t0, 1),
+                "n_perturbations": int(len(perturb)), "device": used, "seconds": round(time.time() - t0, 1),
                 "versions": _versions()}
         (out_dir / f"{key}__meta.json").write_text(json.dumps(meta, indent=2, default=str))
         print(f"[{key}] {X.shape[0]} x {X.shape[1]} in {meta['seconds']}s")

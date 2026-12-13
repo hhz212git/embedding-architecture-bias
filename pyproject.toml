@@ -16,13 +16,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# torch comes with Colab; locally, sentence-transformers pulls it in.
+# sentence-transformers pulls in torch; on Apple Silicon the PyPI wheel includes Metal (mps) support.
 # transformers 4.56.2+ and sentence-transformers 5+: EmbeddingGemma. sentencepiece: Sentence-T5 (earlier lineup).
 neural = ["sentence-transformers>=5.0", "transformers>=4.56.2", "sentencepiece"]
 umap = ["umap-learn>=0.5.5"]
 # kaggle 1.8+ reads the KAGGLE_API_TOKEN that Kaggle's settings page now issues.
-data = ["kaggle>=1.8"]
-explore = ["altair>=5", "plotly>=5"]
+# six: kaggle imports it without declaring it as a dependency.
+data = ["kaggle>=1.8", "six"]
+# ipykernel and jinja2: run the notebooks in VS Code or Jupyter, and render styled tables.
+explore = ["altair>=5", "plotly>=5", "ipykernel", "jinja2>=3.1.2"]
 dev = ["pytest>=7"]
 all = ["eab[neural,umap,data,explore,dev]"]
 

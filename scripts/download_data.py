@@ -1,9 +1,8 @@
 """Download the Amazon UK products dataset from Kaggle unless it is already there.
 
-Credentials come from the environment: KAGGLE_API_TOKEN (kaggle.com -> Settings ->
-API -> Generate New Token; needs kaggle>=1.8), or the older KAGGLE_USERNAME +
-KAGGLE_KEY pair from a kaggle.json file. In Colab the notebook copies them from
-Secrets into the environment.
+Credentials: KAGGLE_API_TOKEN (kaggle.com -> Settings -> API -> Generate New Token;
+needs kaggle>=1.8) in the environment or the repo's .env file, a token saved at
+~/.kaggle/access_token, or the older kaggle.json at ~/.kaggle/kaggle.json.
 """
 
 import argparse
@@ -23,6 +22,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, help="folder for the CSV (default: <data root>/raw/amazon_uk)")
     ap.add_argument("--force", action="store_true", help="download again even if a CSV is present")
     a = ap.parse_args()
+    paths.load_env()
 
     out = a.out or paths.raw_dir() / "amazon_uk"
     existing = sorted(out.glob("*.csv")) if out.exists() else []
@@ -38,7 +38,8 @@ def main() -> None:
         or (home / "kaggle.json").exists()
     )
     if not has_creds:
-        sys.exit("No Kaggle credentials. Set KAGGLE_API_TOKEN (in Colab: add it under Secrets).")
+        sys.exit("No Kaggle credentials. Add KAGGLE_API_TOKEN to the .env file in the repo root "
+                 "(copy .env.example), or save the token at ~/.kaggle/access_token.")
     if shutil.which("kaggle") is None:
         sys.exit("The kaggle command-line tool is missing: pip install -e '.[data]'")
 
