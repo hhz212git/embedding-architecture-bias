@@ -1,4 +1,4 @@
-"""Embedding Architecture Bias: W209 final project.
+"""Embedding Architecture Bias.
 
 Do embedding models built on different attention architectures (bidirectional
 encoders vs. causal decoders) represent the same products differently, and does

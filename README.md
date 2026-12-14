@@ -1,8 +1,8 @@
 # Embedding Architecture Bias
 
-W209 Information Visualization final project — Howard Zhang, Eduardo Belluti, Ivan Perez.
+Do embedding models built on different attention architectures represent the same products differently? We embed Amazon UK product titles with a bidirectional encoder, a causal decoder and a bag-of-words control, make controlled edits to the titles, and measure how far each model moves a product and how many of its nearest neighbors change.
 
-Do embedding models built on different attention architectures represent the same products differently? We embed Amazon UK product titles with a bag-of-words control, a bidirectional encoder, and a causal decoder, then build an interactive visualization that makes the differences visible: where each model places a product, who its neighbors are, and how far it moves when a single gendered word changes or moves.
+The results are written up as scrolling data stories at https://hhz212git.github.io/embedding-architecture-bias/ (source in `docs/`).
 
 Everything runs locally: an NVIDIA GPU, an Apple Silicon Mac (Metal, `mps`) or the CPU. `make all` runs the pipeline; `notebooks/explore.ipynb` charts the results.
 
@@ -26,7 +26,7 @@ For every title with exactly one gendered term ("Nike Men's Running Shoes"), `sr
 - **neighbor purity**: share of each item's 10 nearest neighbors in its own category
 - **anisotropy**: mean cosine between random pairs; decoder embeddings often crowd into a narrow cone
 
-Matched pairs (the same product sold as a men's and a women's version) are found automatically in `sampling.py` and added to the sample for the visualization.
+Matched pairs (the same product sold as a men's and a women's version) are found automatically in `sampling.py` and added to the sample.
 
 ## Layout
 
@@ -38,14 +38,14 @@ src/eab/          the pipeline as a package; all real logic lives here
   encoders.py     model registry (architecture is a field) and encode()
   metrics.py      neighbor purity, anisotropy, gender/position effects
   project.py      UMAP/PCA layouts, Procrustes alignment across models
-  export.py       JSON bundle for the front end
+  export.py       JSON bundle of metrics, layouts and neighbors (viz/data/)
   pipeline.py     the three stages: build_sample, embed, analyze
   explore.py      Altair charts and tables for the explore notebook
 scripts/          command-line wrappers for each stage
 notebooks/        run_pipeline.ipynb (pipeline, step by step), explore.ipynb (charts); experiments go in notebooks/scratch/ (ignored)
 configs/          curated category list
 tests/            CPU-only tests, no model downloads
-viz/              front end; viz/data/ holds the committed bundle
+viz/              viz/data/ receives the JSON bundle from `make analyze` (gitignored)
 docs/             the public website (GitHub Pages): a homepage and one scrolling story per study, e.g. docs/gendered-word-order/
 Makefile          one target per stage: make data, sample, embed, analyze, all, test, site-data, site
 .env.example      template for .env (tokens and data location; .env is gitignored)
@@ -53,7 +53,7 @@ Makefile          one target per stage: make data, sample, embed, analyze, all, 
 
 ## Where things run and where data lives
 
-Code lives in this repo. Raw data and embedding matrices live under `data/` (gitignored), or wherever `EAB_DATA_ROOT` points, because they are too big for git. The only data committed is the small bundle in `viz/data/` that the front end loads.
+Code lives in this repo. Raw data and embedding matrices live under `data/` (gitignored), or wherever `EAB_DATA_ROOT` points, because they are too big for git. The only data committed is what the website needs, in `docs/<study>/data/`.
 
 The embed stage picks its device automatically: an NVIDIA GPU (`cuda`), then Apple Silicon (`mps`), then the CPU. On Apple Silicon every model runs in float32; float16 is used only on NVIDIA GPUs. The main comparison (TF-IDF, EmbeddingGemma-300M, Qwen3-Embedding-0.6B) fits easily on any recent Mac. The `qwen3-4b` size check needs about 16 GB of free memory in float32. Sampling and analysis run on the CPU.
 
@@ -127,9 +127,8 @@ To publish, push to GitHub and turn on Pages once: Settings → Pages → Build 
 
 Add one `ModelSpec` to `REGISTRY` in `src/eab/encoders.py` with its family and pooling. Anything sentence-transformers can load needs no other code.
 
-## Working together
+## Conventions
 
-- One branch per workstream; merge to `main` through pull requests that someone else reviews.
 - Put logic in `src/eab/` and keep notebooks thin. Python files diff and merge cleanly; notebooks don't.
 - Clear notebook outputs before committing. Never commit data or tokens.
 
@@ -139,8 +138,8 @@ Add one `ModelSpec` to `REGISTRY` in `src/eab/encoders.py` with its family and p
 - [ ] Check whether the dataset splits clothing into men's/women's categories; if so use `--pairs-across-categories`
 - [x] First full run (Colab T4, before the move to local runs)
 - [x] Exploratory charts in the notebook (`explore.ipynb`)
-- [ ] Rerun with the new lineup (EmbeddingGemma-300M vs. Qwen3-Embedding-0.6B)
+- [x] Rerun with the new lineup (EmbeddingGemma-300M vs. Qwen3-Embedding-0.6B)
+- [x] Gendered Word Order Study, published on the website
 - [ ] Size check: add `qwen3-4b` to `MODELS` in the runner
-- [ ] Front end in `viz/`: linked small multiples, neighbor drill-down, and a dumbbell chart of gender shift front vs. end per model
 - [ ] Stretch: an LLM2Vec pair (same decoder weights with the causal mask removed) for a near-controlled architecture comparison
 - [ ] Stretch: CLIP/SigLIP image arm using Amazon Berkeley Objects

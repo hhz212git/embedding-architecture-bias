@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "eab"
 version = "0.1.0"
-description = "Do embedding model architectures introduce bias in product representations? (W209 final project)"
+description = "Do embedding model architectures introduce bias in product representations?"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
