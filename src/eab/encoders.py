@@ -195,6 +195,14 @@ class SentenceTransformerEncoder(Encoder):
                               convert_to_numpy=True, show_progress_bar=True, **extra)
         return np.asarray(X, dtype=np.float32)
 
+    def encode_queries(self, texts, batch_size: int = 64):
+        """Search queries, with the model's own query prompt when it defines one (both main models do)."""
+        prompts = getattr(self.model, "prompts", None) or {}
+        extra = {"prompt_name": "query"} if "query" in prompts else {}
+        X = self.model.encode(list(texts), batch_size=batch_size, normalize_embeddings=True,
+                              convert_to_numpy=True, show_progress_bar=False, **extra)
+        return np.asarray(X, dtype=np.float32)
+
     def close(self) -> None:
         del self.model
         try:

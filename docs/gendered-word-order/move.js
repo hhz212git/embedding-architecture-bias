@@ -3,13 +3,18 @@
 // charts with hover tooltips and a table view.
 import { scrolly, fillStats, progressBar, onResize, reducedMotion, chapterBar } from "../assets/scrolly.js";
 import { spaceChart } from "./space3d.js";
+import { searchChart } from "./search.js";
 
 const data = await d3.json("data/move.json");
 const [G, Q] = data.models; // EmbeddingGemma (bidirectional), Qwen3 (causal)
 const ex = data.example;
 
 const INK = "#1b1b1f", MUTED = "#5f6068", GRID = "#ececf1", AXIS = "#c9c9d2", BAR = "#a3a3ae";
-const WORD = "#6d28d9", WORD_BG = "#ede9fe", EMPTY = "#f2f2f5", SEEN = "#cfd0d8";
+// The moved word's colors come from the theme in assets/style.css.
+const cssVar = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+const WORD = cssVar("--hl-ink", "#6d28d9"), WORD_BG = cssVar("--hl", "#ede9fe");
+const WORD_FILL = cssVar("--hl-strong", "#6d28d9"), WORD_LINE = cssVar("--mark-line", "#6d28d9");
+const EMPTY = "#f2f2f5", SEEN = "#cfd0d8";
 
 const DUR = () => (reducedMotion() ? 0 : 700);
 const tr = (sel, animate) =>
@@ -102,15 +107,6 @@ function titleTokens() {
     },
   };
 }
-// Small seeded generator, so the illustration looks the same on every visit.
-function seeded(a) {
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 const halo = (t) => t.attr("stroke", "#fff").attr("stroke-width", 4).attr("paint-order", "stroke").attr("stroke-linejoin", "round");
 
 function titleChart(el) {
@@ -169,36 +165,6 @@ function titleChart(el) {
     sp.append("text").attr("class", "note").attr("x", 14).attr("y", 24)
       .text(small ? "Embedding space (illustration)" : "Embedding space · an illustration, not real data");
 
-    // other products, for the neighborhood step
-    const rnd = seeded(11);
-    const C = [(P1[0] + P2[0]) / 2, (P1[1] + P2[1]) / 2];
-    const prods = [];
-    // most products sit near the two versions (shared neighbors), a few farther out
-    for (let tries = 0; prods.length < 34 && tries < 6000; tries++) {
-      const near = prods.length < 20;
-      const a = rnd() * 2 * Math.PI;
-      const r = near ? R * 1.15 * Math.sqrt(rnd()) : R * (1.4 + 0.9 * rnd());
-      const p = [C[0] + Math.cos(a) * r * (near ? 1 : 1.3), C[1] + Math.sin(a) * r];
-      if (p[1] < 40 || p[1] > ph - 44 || p[0] < 12 || p[0] > w - 12) continue;
-      const d1 = Math.hypot(p[0] - P1[0], p[1] - P1[1]), d2 = Math.hypot(p[0] - P2[0], p[1] - P2[1]);
-      if (d1 < 18 || d2 < 18) continue;
-      if (prods.some((q) => Math.hypot(q.x - p[0], q.y - p[1]) < 14)) continue;
-      prods.push({ x: p[0], y: p[1], a: d1 < R, b: d2 < R });
-    }
-    const nb = sp.append("g").attr("class", "nbhd").attr("opacity", 0);
-    [P1, P2].forEach((P) => nb.append("circle").attr("cx", P[0]).attr("cy", P[1]).attr("r", R).attr("fill", "none")
-      .attr("stroke", MUTED).attr("stroke-width", 1.5).attr("stroke-dasharray", "6 4"));
-    nb.selectAll(null).data(prods).join("circle").attr("cx", (d) => d.x).attr("cy", (d) => d.y)
-      .attr("r", (d) => (d.a || d.b ? 5 : 3.5))
-      .attr("fill", (d) => (d.a && d.b ? BAR : d.a || d.b ? WORD : "#c9c9d2"))
-      .attr("stroke", "#fff").attr("stroke-width", 2);
-    const lg = nb.append("g").attr("transform", `translate(14,${ph - 16})`);
-    lg.append("circle").attr("cx", 5).attr("cy", -4).attr("r", 5).attr("fill", BAR);
-    lg.append("text").attr("class", "note").attr("x", 15).text("near both versions: kept");
-    const lx = measure("near both versions: kept", 13) + 40;
-    lg.append("circle").attr("cx", lx + 5).attr("cy", -4).attr("r", 5).attr("fill", WORD);
-    lg.append("text").attr("class", "note").attr("x", lx + 15).text("near only one: changed");
-
     // typical distance to an unrelated product
     const typ = sp.append("g").attr("class", "typ").attr("opacity", 0);
     typ.append("line").attr("x1", P1[0]).attr("y1", P1[1]).attr("x2", U[0]).attr("y2", U[1])
@@ -213,8 +179,8 @@ function titleChart(el) {
 
     // the shift between the two versions
     sp.append("line").attr("class", "shift-line").attr("x1", P1[0]).attr("y1", P1[1])
-      .attr("stroke", WORD).attr("stroke-width", 2.5).attr("stroke-linecap", "round");
-    sp.append("text").attr("class", "shift-lab").attr("font-size", 14).attr("font-weight", 700).attr("fill", WORD)
+      .attr("stroke", WORD_LINE).attr("stroke-width", 2.5).attr("stroke-linecap", "round");
+    sp.append("text").attr("class", "shift-lab").attr("font-size", 14).attr("font-weight", 700).attr("fill", WORD_LINE)
       .attr("text-anchor", "middle").text("shift").call(halo);
     sp.append("circle").attr("class", "p1").attr("cx", P1[0]).attr("cy", P1[1]).attr("r", 8).attr("fill", INK)
       .attr("stroke", "#fff").attr("stroke-width", 2);
@@ -255,8 +221,7 @@ function titleChart(el) {
     tr(svg.select(".shift-line"), animate).attr("x2", Q2[0]).attr("y2", Q2[1]);
     tr(svg.select(".shift-lab"), animate).attr("x", (P1[0] + Q2[0]) / 2 + 30).attr("y", (P1[1] + Q2[1]) / 2 - 2)
       .attr("opacity", apart ? 1 : 0);
-    tr(svg.select(".typ"), animate).attr("opacity", s === 4 ? 1 : s >= 5 ? 0.25 : 0);
-    tr(svg.select(".nbhd"), animate).attr("opacity", s >= 5 ? 1 : 0);
+    tr(svg.select(".typ"), animate).attr("opacity", s >= 4 ? 1 : 0);
     svg.select(".cap").text(
       s === 3 ? (L.small ? "Farther apart: the model reacted more." : "The farther apart the two points, the more the model reacted to the move.")
         : s === 4 ? (L.small ? "Shift = gap ÷ typical distance" : "Shift = the gap between the two versions ÷ the typical distance.")
@@ -489,7 +454,7 @@ function attentionChart(el) {
       .attr("y", (d) => gy + idx[d.r.key] * cell)
       .attr("fill", (d) => {
         const seen = !causal || idx[d.c.key] <= idx[d.r.key];
-        return !seen ? EMPTY : d.c.word ? WORD : SEEN;
+        return !seen ? EMPTY : d.c.word ? WORD_FILL : SEEN;
       });
     tr(svg.selectAll(".rowlabs text"), animate).attr("x", gx - 8).attr("y", (d) => gy + idx[d.key] * cell + cell / 2 - 1);
     tr(svg.selectAll(".collabs text"), animate)
@@ -745,44 +710,6 @@ function categoryChart(container) {
 }
 
 // ======================================================================================
-// Chapter 5: nearest products for the example
-// ======================================================================================
-function neighborsChart(el) {
-  const root = d3.select(el);
-  let state = 0;
-
-  function render() {
-    root.selectAll("*").remove();
-    const lists = root.append("div").attr("class", "nb-lists");
-    const head = lists.append("div").attr("class", "nb-head");
-    head.append("span").attr("class", "nb-model");
-    head.append("span").attr("class", "nb-count");
-    const cols = lists.append("div").attr("class", "nb-cols");
-    cols.append("div").attr("class", "nb-col front").call((c) => { c.append("h4").text(`${ex.word} at the front`); c.append("ol"); });
-    cols.append("div").attr("class", "nb-col end").call((c) => { c.append("h4").text(`${ex.word} at the end`); c.append("ol"); });
-    lists.append("p").attr("class", "fig-caption").text(`The ten closest products to "${ex.title}" among ${data.stats.n_products} listings.`);
-
-    update(state, false);
-  }
-
-  function update(s) {
-    state = s;
-    const mdl = s <= 1 ? Q : G;
-    const nb = ex.neighbors[mdl.key];
-    root.select(".nb-model").html(`${keyDot(mdl.color)}${mdl.name}`);
-    root.select(".nb-count").text(s === 0 ? "" : `${nb.changed} of 10 neighbors changed`);
-    const mark = s >= 1;
-    const newCls = mdl === Q ? "new" : "new-g";
-    root.select(".nb-col.front ol").selectAll("li").data(nb.front).join("li")
-      .attr("title", (d) => d.title).text((d) => d.title).attr("class", (d) => (mark && !d.kept ? "left" : null));
-    root.select(".nb-col.end ol").selectAll("li").data(nb.end).join("li")
-      .attr("title", (d) => d.title).text((d) => d.title).attr("class", (d) => (mark && !d.kept ? newCls : null));
-    root.select(".nb-col.end").style("opacity", s === 0 ? 0.12 : 1);
-  }
-  return { render, update };
-}
-
-// ======================================================================================
 // Chapter 6: title length
 // ======================================================================================
 function lengthChart(container) {
@@ -856,18 +783,27 @@ function story(id, makeChart, figId) {
   };
 }
 
+const spaceStory = story("ch-umap", (el) => spaceChart(el, { models: [G, Q], ex, showTip, hideTip, reducedMotion }), "fig-umap");
+const searchStory = story("ch-search", (el) => searchChart(el, { models: [G, Q], reducedMotion }), "fig-search");
 const stories = [
   story("ch-title", titleChart, "fig-title"),
   story("ch-attn", attentionChart, "fig-attn"),
-  story("ch-umap", (el) => spaceChart(el, { models: [G, Q], ex, showTip, hideTip, reducedMotion }), "fig-umap"),
+  spaceStory,
   story("ch-vec", vectorChart, "fig-vec"),
   story("ch-swarm", swarmChart, "fig-swarm"),
-  story("ch-nbrs", neighborsChart, "fig-nbrs"),
+  searchStory,
 ];
-// The 3D view's layout file is larger, so it loads after everything else has drawn.
+
+// The 3D layout and the search results are separate files; they load after everything else has drawn.
 d3.json("data/space.json")
-  .then((space) => { fillStats(space.stats); stories[2].chart.setData(space); })
-  .catch((err) => { console.error(err); stories[2].chart.fail(); });
+  .then((space) => { fillStats(space.stats); spaceStory.chart.setData(space); })
+  .catch((err) => { console.error(err); spaceStory.chart.fail(); });
+d3.json("data/search.json")
+  .then((search) => {
+    fillStats(search.stats);
+    searchStory.chart.setData(search);
+  })
+  .catch((err) => { console.warn("search.json not loaded", err); searchStory.chart.fail(); });
 
 const inline = () => {
   categoryChart(document.getElementById("fig-cats"));

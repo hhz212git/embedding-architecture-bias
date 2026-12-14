@@ -119,7 +119,7 @@ make site-data
 make site
 ```
 
-Then open http://localhost:8000 in a browser. `make site-data` runs `scripts/export_site.py`, which reads the pipeline output under the data root and rewrites `docs/gendered-word-order/data/move.json`. It also writes `docs/gendered-word-order/data/space.json`, the 3D UMAP layouts behind the story's 3D view; that step needs umap-learn (included in `.[all]`), and `python scripts/export_site.py --skip-space` leaves the existing file alone.
+Then open http://localhost:8000 in a browser. `make site-data` runs `scripts/export_site.py`, which reads the pipeline output under the data root and rewrites `docs/gendered-word-order/data/move.json`. It also writes `docs/gendered-word-order/data/space.json`, the 3D UMAP layouts behind the story's 3D view; that step needs umap-learn (included in `.[all]`), and `python scripts/export_site.py --skip-space` leaves the existing file alone. Finally it writes `docs/gendered-word-order/data/search.json`, the shopper searches behind Chapter 5 (`--query`, default "Kids camera for boys"). That step needs a local list of searches, `configs/search_queries.csv`, which isn't in the repository; without it the step is skipped and the existing file is left alone, as with `--skip-search`.
 
 To publish, push to GitHub and turn on Pages once: Settings → Pages → Build and deployment → Deploy from a branch → `main` and `/docs`. The site appears at https://hhz212git.github.io/embedding-architecture-bias/ (Pages on a private repository needs a paid GitHub plan, so make the repository public first).
 

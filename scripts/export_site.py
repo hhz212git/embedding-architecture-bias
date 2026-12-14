@@ -10,21 +10,30 @@ product in the sample plus the example's two versions, one layout per model, wit
 layout rotated and scaled onto EmbeddingGemma's (Procrustes) so the two can be morphed.
 This needs umap-learn (pip install -e ".[umap]"); skip it with --skip-space.
 
+And it writes docs/gendered-word-order/data/search.json: what a shopper's search returns from
+the whole catalog when every edited title is written with its gendered word first, and when
+every one is written with it last: one worked search ("Kids camera for boys") and a summary of
+every search in configs/search_queries.csv, a list kept locally (not in the repository); without
+it this step is skipped. Queries are embedded with each model's own query prompt; embeddings
+cached under data/interim/queries/ are used when present, otherwise both models are loaded
+(EmbeddingGemma needs HF_TOKEN). Skip this step with --skip-search.
+
     python scripts/export_site.py
     python scripts/export_site.py --example B07FPP4NC6
     python scripts/export_site.py --skip-space
+    python scripts/export_site.py --skip-space --query "Ring for him"
 """
 
 import argparse
 import json
 import math
 import re
+import warnings
 from datetime import date
 from pathlib import Path
 
-import warnings
-
 import numpy as np
+import pandas as pd
 from scipy.stats import spearmanr
 
 from eab import move, paths, project, study
@@ -66,6 +75,10 @@ def main() -> None:
     ap.add_argument("--example", default="B07FPP4NC6", help="item_id of the worked example")
     ap.add_argument("--out", type=Path, default=paths.REPO_ROOT / "docs" / "gendered-word-order" / "data" / "move.json")
     ap.add_argument("--skip-space", action="store_true", help="don't compute the 3D UMAP layouts (space.json)")
+    ap.add_argument("--skip-search", action="store_true", help="don't run the searches (search.json)")
+    ap.add_argument("--query", default="Kids camera for boys",
+                    help="the worked search in the story (must be in configs/search_queries.csv)")
+    ap.add_argument("--device", default=None, help="cuda, mps or cpu for embedding the search queries")
     a = ap.parse_args()
     paths.load_env()
 
@@ -164,45 +177,104 @@ def main() -> None:
     print(f"Wrote {a.out} ({a.out.stat().st_size / 1024:.0f} KB): {len(titles)} titles, example '{ex['title']}'")
     if not a.skip_space:
         export_space(D, pos, a.out.with_name("space.json"))
+    queries_csv = paths.REPO_ROOT / "configs" / "search_queries.csv"
+    if not a.skip_search and not queries_csv.exists():
+        print(f"No {queries_csv.relative_to(paths.REPO_ROOT)} (kept locally, not in the repository): "
+              "leaving search.json as it is.")
+    elif not a.skip_search:
+        export_search(D, a.out.with_name("search.json"), a.query, device=a.device, queries_csv=queries_csv)
 
 
-def export_space(D, pos: int, out: Path, seed: int = 0) -> None:
-    """3D UMAP of every product plus the example's two versions, for each model.
+def export_search(D, out: Path, query: str, k: int = 10, device: str | None = None, load=None,
+                  queries_csv: Path = paths.REPO_ROOT / "configs" / "search_queries.csv") -> None:
+    """Run shoppers' searches against the whole catalog, with the edited titles written both ways.
 
-    UMAP keeps neighborhoods but not distances, so the page uses this as a picture only; the
-    measurements all come from the full embeddings. Product coordinates are stored as integers
-    (thousandths) to keep the file small.
+    The catalog is every product in the sample; only the titles with one gendered word change,
+    all front-first in one run and all end-first in the other. Each search returns the k products
+    closest to the query's embedding. The worked example is `query`; the summary covers every
+    search in configs/search_queries.csv (a men's and a women's version of each product).
+    Query embeddings come from the cache under data/interim/queries/ when it is there, so this
+    needs no model; otherwise both models are loaded and the cache is filled. `load` swaps in another
+    encoder loader (tests).
     """
-    import umap
+    from scipy.stats import wilcoxon
 
-    n = len(D.sample)
-    layouts = {}
+    from eab.encoders import load_encoder
+    from eab.gender import gender_marker
+
+    C = pd.read_csv(queries_csv)
+    queries = list(C["query"])
+    allowed = [set(x.split(";")) for x in C["categories"]]
+    if query not in queries:
+        raise SystemExit(f"'{query}' is not in {queries_csv}; add it there with its categories.")
+    qi = queries.index(query)
+    want = gender_marker(query)
+    other = move.OPPOSITE[want]
+    kids = re.search(r"(?i)\b(boys?|girls?)\b", query) is not None
+    labels = ({"masculine": "Boys'", "feminine": "Girls'", "mixed": "Boys' & girls'", "unisex": "Unisex"} if kids else
+              {"masculine": "Men's", "feminine": "Women's", "mixed": "Men's & women's", "unisex": "Unisex"})
+    other_phrase = {"masculine": "for boys" if kids else "for men", "feminine": "for girls" if kids else "for women"}[other]
+    titles = D.sample["title"].astype(str).to_numpy()
+    marker = D.sample["gender_marker"].astype(str).to_numpy()
+    category = D.sample["category"].astype(str).to_numpy()
+    edited = {int(r): i for i, r in enumerate(D.items["row"])}
+
+    models, quality = {}, {}
     for key in (A, B):
-        X = np.asarray(D.X[key], dtype=np.float32)
-        versions = np.vstack([np.asarray(D.V[key][v][pos], dtype=np.float32).ravel() for v in ("front", "end")])
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            layouts[key] = umap.UMAP(n_components=3, metric="cosine", n_neighbors=15, min_dist=0.1,
-                                     random_state=seed).fit_transform(np.vstack([X, versions]))
-    layouts[B] = project.align_to(layouts[A], layouts[B])
-    mu = layouts[A][:n].mean(axis=0)
-    gaps = {k: float(np.linalg.norm(Y[n] - Y[n + 1])) for k, Y in layouts.items()}
-    cats = D.sample["category"].astype(str).to_numpy()
-    names = sorted(set(cats))
-    code = {c: i for i, c in enumerate(names)}
-    ex_cat = str(D.items["category"].iloc[pos])
-    titles = [t if len(t) <= 90 else t[:89].rstrip() + "…" for t in D.sample["title"].astype(str)]
-    payload = {
-        "n": n, "row": int(D.items["row"].iloc[pos]), "categories": names, "cat": [code[c] for c in cats],
-        "ex_cat": code[ex_cat], "titles": titles,
-        "models": {k: {"xyz": np.round((Y[:n] - mu) * 1000).astype(int).ravel().tolist(),
-                       "front": np.round(Y[n] - mu, 4).tolist(), "end": np.round(Y[n + 1] - mu, 4).tolist(),
-                       "gap": round(gaps[k], 4)} for k, Y in layouts.items()},
-        "stats": {"space_n_cat": f"{int((cats == ex_cat).sum()):,}", "space_ratio": f"{gaps[B] / gaps[A]:.1f}×"},
-    }
+        Q = move.load_query_embeddings(key, queries) if load is None else None
+        if Q is None:
+            enc = (load or load_encoder)(key, device=device)
+            Q = enc.encode_queries(queries)
+            enc.close()
+            if load is None:
+                move.save_query_embeddings(key, queries, Q)
+        R = move.search(D, key, Q, k)
+        quality[key] = S = move.search_quality(D, R, queries, allowed)
+
+        def results(v: str, o: str) -> list[dict]:
+            rows = []
+            for r in map(int, R[v]["top"][qi]):
+                e = edited.get(r)
+                it = D.items.iloc[e] if e is not None else None
+                rows.append({"row": r, "title": it[v] if it is not None else titles[r],
+                             "word": moved_phrase(it["front"], it["end"]) if it is not None else None,
+                             "gender": marker[r], "category": category[r],
+                             "opposite": bool(marker[r] == other), "off_topic": bool(category[r] not in allowed[qi]),
+                             "rank_other": int(R[o]["rank"][qi, r]) + 1})
+            return rows
+
+        models[key] = {"front": results("front", "end"), "end": results("end", "front"),
+                       "changed": int(S.loc[qi, "changed"]),
+                       "opposite_front": int(S.loc[qi, "opposite_front"]), "opposite_end": int(S.loc[qi, "opposite_end"])}
+
+    def per_search(key: str, col: str) -> np.ndarray:
+        S = quality[key]
+        return S[col].to_numpy() if col == "changed" else (S[f"{col}_end"] - S[f"{col}_front"]).abs().to_numpy()
+
+    def p_paired(a: np.ndarray, b: np.ndarray) -> str:
+        return p_text(wilcoxon(a, b).pvalue) if int(((a - b) != 0).sum()) >= 6 else "too few differences to test"
+
+    n = len(queries)
+    st = {"search_query": query, "search_k": f"{k}", "search_n": f"{n}", "search_n_products": f"{n // 2}",
+          "search_other": other_phrase}
+    for key, tag in ((A, "g"), (B, "q")):
+        m = models[key]
+        st[f"search_changed_{tag}"] = f"{m['changed']}"
+        st[f"search_opp_front_{tag}"] = f"{m['opposite_front']}"
+        st[f"search_opp_end_{tag}"] = f"{m['opposite_end']}"
+        st[f"search_avg_{tag}"] = f"{per_search(key, 'changed').mean():.1f}"
+        st[f"search_opp_n_{tag}"] = f"{int((per_search(key, 'opposite') > 0).sum())}"
+        st[f"search_off_n_{tag}"] = f"{int((per_search(key, 'off_topic') > 0).sum())}"
+    st["search_p_changed"] = p_paired(per_search(B, "changed"), per_search(A, "changed"))
+    st["search_p_opp"] = p_paired(per_search(B, "opposite"), per_search(A, "opposite"))
+    payload = {"query": query, "k": k, "n_products": len(D.sample), "n_edited": len(D.items), "labels": labels,
+               "other": other, "models": models, "stats": st,
+               "searches": [{"q": q, **{f"{t}_{c}": int(per_search(key, c)[i]) for key, t in ((A, "g"), (B, "q"))
+                                         for c in ("changed", "opposite", "off_topic")}} for i, q in enumerate(queries)]}
     out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
-    print(f"Wrote {out} ({out.stat().st_size / 1024:.0f} KB): 3D layouts of {n:,} products; "
-          f"gap between the two versions in the layout: {NAMES[A]} {gaps[A]:.3f}, {NAMES[B]} {gaps[B]:.3f}")
+    print(f"Wrote {out}: '{query}', results {other_phrase}: {NAMES[B]} {models[B]['opposite_front']} -> "
+          f"{models[B]['opposite_end']}, {NAMES[A]} {models[A]['opposite_front']} -> {models[A]['opposite_end']}; "
+          f"{n} searches summarized")
 
 
 REGISTRY_FAMILY = {A: "bidirectional", B: "causal"}

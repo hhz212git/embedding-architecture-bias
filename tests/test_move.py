@@ -85,3 +85,34 @@ def test_move_study_leaves_tfidf_out_by_default(tmp_path):
     _data(tmp_path)  # writes the sample and embeddings for tfidf and both neural models
     assert move.load(data_root=tmp_path).models == ["embeddinggemma-300m", "qwen3-0.6b"]
     assert "tfidf" in move.load(data_root=tmp_path, models=["tfidf", "qwen3-0.6b"]).models
+
+
+def test_search_ranks_both_catalogs(tmp_path):
+    D = _data(tmp_path)
+    key = "qwen3-0.6b"
+    Q = np.asarray(D.X[key])[:3]  # three products as stand-in queries
+    R = move.search(D, key, Q, k=5)
+    for v in ("front", "end"):
+        top, rank = R[v]["top"], R[v]["rank"]
+        assert top.shape == (3, 5)
+        assert (rank[np.arange(3)[:, None], top] == np.arange(5)).all()  # rank and top agree
+    assert len(move.results_changed(R)) == 3
+    C = move.catalog(D, key, "front")
+    assert np.allclose(np.linalg.norm(C, axis=1), 1, atol=1e-5)
+
+
+def test_search_quality_and_query_cache(tmp_path):
+    D = _data(tmp_path)
+    key = "qwen3-0.6b"
+    Q = np.asarray(D.X[key])[:2]
+    R = move.search(D, key, Q, k=5)
+    qs = ["Men's watch", "Gifts for her"]
+    S = move.search_quality(D, R, qs, allowed=[{"x"}, {D.sample["category"].iloc[0]}])
+    assert list(S["gender"]) == ["masculine", "feminine"]
+    assert (S[["same_front", "opposite_front", "off_topic_front"]] <= 5).all().all()
+    assert S.loc[0, "off_topic_front"] == 5  # no product is in category "x"
+    move.save_query_embeddings(key, qs, Q, root=tmp_path)
+    assert np.allclose(move.load_query_embeddings(key, qs[::-1], root=tmp_path), Q[::-1])
+    assert move.load_query_embeddings(key, ["something else"], root=tmp_path) is None
+    move.save_query_embeddings(key, ["Women's ring"], Q[:1], root=tmp_path)  # adds, keeps the rest
+    assert len(move.load_query_embeddings(key, None, root=tmp_path)[0]) == 3

@@ -43,7 +43,7 @@
 
       <h3>The hypothesis</h3>
       <p>Many of today's strongest embedding models are built from large language models, the kind that power chatbots. Some keep the way those models read: strictly left to right, so each word is understood only in light of the words before it. These are <b>causal</b> models. Others are rebuilt to read the whole title at once, each word in light of every other. These are <b>bidirectional</b> models.</p>
-      <p>Our hypothesis: <b>a causal embedding model is more sensitive to word order than a bidirectional one.</b> Moving one word in a title should move the product further in a causal model's space, and change more of the products around it.</p>
+      <p>Our hypothesis: <b>a causal embedding model is more sensitive to word order than a bidirectional one.</b> Moving one word in a title should move the product further in a causal model's space, and change more of what a shopper sees in search results.</p>
 
       <h3>The test</h3>
       <p>We took <span data-stat="n_products">6,241</span> listings across <span data-stat="n_categories">20</span> categories of the <a href="https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023">Amazon UK Products Dataset 2023</a> on Kaggle and kept the <span data-stat="n_titles">404</span> titles that contain exactly one gendered word or phrase, such as <i>Mens</i>, <i>Women's</i>, <i>Girls</i> or <i>for Her</i>: <span data-stat="n_masc">158</span> masculine and <span data-stat="n_fem">246</span> feminine, in <span data-stat="n_title_categories">15</span> categories. Gendered words suit the test because they are common in product titles and moving one doesn't change what the product is.</p>
@@ -51,7 +51,7 @@
 
       <h3>The measure</h3>
       <p>For each title and model we measure the <b>shift</b>: how far apart the two versions land. We take the cosine distance between their embeddings and divide it by the model's typical distance between two unrelated products, which puts both models on the same scale. A shift of 0% means the model didn't notice the move. A shift of 100% means the product moved as far as the gap to a random other product.</p>
-      <p>If the hypothesis holds, the causal model's shift should be larger for most of the <span data-stat="n_titles">404</span> titles. Both models see the same titles, so we compare them title by title with a paired test (Wilcoxon signed-rank). We also count how many of each version's ten nearest products change, which is the closest thing in our data to what a shopper would see.</p>
+      <p>If the hypothesis holds, the causal model's shift should be larger for most of the <span data-stat="n_titles">404</span> titles. Both models see the same titles, so we compare them title by title with a paired test (Wilcoxon signed-rank). We also run searches over the whole catalog, the way a shopper would, and count how many of the top 10 results change.</p>
     </section>
 
     <!-- ============ Chapter 1: the test, on one title (no results here) -->
@@ -66,7 +66,6 @@
         <div class="step"><p>Now make a second version with <span class="word" data-stat="ex_word">Mens</span> at the end.</p><p>Same six words, same product. Only the order differs.</p></div>
         <div class="step"><p>An embedding model turns each version into a point in space.</p><p>If the model ignored word order, the two points would sit on top of each other. If it doesn't, they land apart. The gap between them is the <b>shift</b>.</p></div>
         <div class="step"><p>A gap on its own means little, because some models pack every product close together. So we divide it by the typical distance between two unrelated products.</p><p>0% means the model didn't notice the move. 100% means the product moved as far as a random other product.</p></div>
-        <div class="step"><p>We also look at each version's ten nearest products, the ones a search or a "similar items" shelf would show.</p><p>Products near one version but not the other are neighbors that changed.</p></div>
       </div>
     </section>
 
@@ -153,37 +152,48 @@
         <div class="step"><p>For <span class="qwen">Qwen3</span>, the typical title moved <b><span data-stat="median_q_pct">3.9%</span></b>, and the tail runs much further right.</p></div>
         <div class="step"><p>Now put each title's two scores side by side. Titles above the diagonal moved more under Qwen3.</p><p><span class="stat"><span data-stat="n_q_larger">379</span> of <span data-stat="n_titles">404</span></span>That's <span data-stat="share_q_larger">94%</span> of titles. The typical Qwen3 move is <b><span data-stat="ratio">3.3×</span></b> the EmbeddingGemma move (95% interval <span data-stat="ratio_ci">3.0–3.7×</span>).</p></div>
         <div class="step"><p>The snowboard bindings sit here: <span data-stat="ex_g_pct">0.6%</span> under EmbeddingGemma, <span data-stat="ex_q_pct">4.6%</span> under Qwen3.</p></div>
-        <div class="step"><p>A gap this consistent is not chance. A Wilcoxon signed-rank test on the paired scores gives <span data-stat="wilcoxon_p">p ≈ 3 × 10⁻⁶⁵</span>.</p><p>Titles in the same category aren't independent, so we also counted each category once: Qwen3 moved titles more in <b><span data-stat="cat_larger">13 of 15</span></b> categories (<span data-stat="cat_p">p = 0.007</span>).</p></div>
+        <div class="step"><p>A gap this consistent is not chance. A Wilcoxon signed-rank test on the paired scores gives <span data-stat="wilcoxon_p">p ≈ 3 × 10⁻⁶⁵</span>.</p><p>Titles in the same category aren't independent, so we also counted each category once: Qwen3 moved titles more in <b><span data-stat="cat_larger">13 of 15</span></b> categories (<span data-stat="cat_p">p = 0.007</span>; see <a href="#appendix-categories">Appendix A1</a>).</p></div>
       </div>
     </section>
 
+    <!-- ============ Chapter 5: a shopper's search
+         The step text below is written for the worked search "Kids camera for boys"
+         (scripts/export_site.py --query); the counts come from data/search.json. -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 5</span>What a shopper would see</h2>
+      <p>A few percent sounds small. What matters is whether a shopper would see anything different. So we ran searches.</p>
+      <p>Picture a store whose catalog is our <span data-stat="n_products">6,241</span> products. A shopper types a search; the search turns it into an embedding with the same model and returns the 10 products whose embeddings sit closest to it.</p>
+      <p>We ran each search against two versions of the catalog. In one, every title with a gendered word (<span data-stat="n_titles">404</span> of them) leads with it. In the other, every one ends with it. The products are the same and so are the words; only their order changes.</p>
+    </section>
+    <section class="scrolly" id="ch-search">
+      <div class="figure"><div class="fig-inner" id="fig-search"></div></div>
+      <div class="steps">
+        <div class="step"><p>A shopper searches for <b><span data-stat="search_query">Kids camera for boys</span></b>. Here are the top 10 results from each model when every gendered title leads with its gendered word.</p><p>Results <span data-stat="search_other">for girls</span>, marked with a dark tag: <span class="qwen">Qwen3</span> <b><span data-stat="search_opp_front_q">1</span></b>, <span class="gemma">EmbeddingGemma</span> <b><span data-stat="search_opp_front_g">0</span></b>.</p></div>
+        <div class="step"><p>Now every gendered word sits at the end of its title. <span class="qwen">Qwen3</span>'s results <span data-stat="search_other">for girls</span> go from <span data-stat="search_opp_front_q">1</span> to <b><span data-stat="search_opp_end_q">3</span></b>.</p><p>Both newcomers are girls' cameras whose “Girls” now comes last. With it first, they ranked 14th and 15th. That fits Chapter 2: in a causal model, a word at the front colors every word read after it.</p></div>
+        <div class="step"><p><span class="gemma">EmbeddingGemma</span> returns the same 10 results in the same order, with <b><span data-stat="search_opp_end_g">0</span></b> <span data-stat="search_other">for girls</span> either way.</p><p>Switch between First and Last above the results to compare.</p></div>
+      </div>
+    </section>
+    <section class="prose" id="conclusion">
+      <h3>What we found</h3>
+      <p><b>Word order moves products further in a causal embedding model.</b> Moving one gendered word from the front of a title to the end shifted the typical product <span data-stat="ratio">3.3×</span> as far under Qwen3 as under EmbeddingGemma, and further for <span data-stat="n_q_larger">379</span> of <span data-stat="n_titles">404</span> titles (<span data-stat="wilcoxon_p">p ≈ 3 × 10⁻⁶⁵</span>). The hypothesis holds for where products land.</p>
+      <p><b>Sometimes the move reaches the shopper.</b> In the camera search, putting “Girls” at the end of a few titles was enough for Qwen3 to show girls' cameras to someone shopping for boys, while EmbeddingGemma's results didn't change at all. It was the clearest of the <span data-stat="search_n">52</span> searches we ran, though. Across all of them, results changed about as often under both models, so a bigger shift doesn't reliably make for a different search.</p>
+      <p>Anyone building search or recommendations on a causal embedding model should check how it responds when the same words come in a different order, and keep attributes such as gender in a consistent place in titles.</p>
+    </section>
+
+
+    <!-- ============ Appendix -->
+    <section class="prose" id="appendix">
+      <h2><span class="chapter-num">Appendix</span>More results</h2>
+      <h3 id="appendix-categories">A1. Results by category</h3>
+      <p>Titles in the same category aren't independent, so Chapter 4 also compared the models one category at a time. Qwen3's median shift is larger in <span data-stat="cat_larger">13 of 15</span> categories (sign test across categories: <span data-stat="cat_p">p = 0.007</span>).</p>
+    </section>
     <div class="inline-figure" id="fig-cats">
       <h4>Qwen3 moves titles more in almost every category</h4>
       <p class="sub">Median shift per category, as a share of the distance to an unrelated product</p>
     </div>
 
-    <!-- ============ Chapter 5: neighbors -->
     <section class="prose">
-      <h2><span class="chapter-num">Chapter 5</span>What a shopper would notice</h2>
-      <p>A few percent sounds small. What matters is whether the product lands among different neighbors, because the nearest products are what a search or a "similar items" shelf would show. So for each version we listed the ten closest products among all <span data-stat="n_products">6,241</span>.</p>
-    </section>
-    <section class="scrolly" id="ch-nbrs">
-      <div class="figure"><div class="fig-inner" id="fig-nbrs"></div></div>
-      <div class="steps">
-        <div class="step"><p>With <span class="word" data-stat="ex_word">Mens</span> at the front, <span class="qwen">Qwen3</span> places the bindings among snowboard bindings from several brands.</p></div>
-        <div class="step"><p>With <span class="word" data-stat="ex_word">Mens</span> at the end, <b><span data-stat="ex_changed_q">5</span> of the 10</b> neighbors change.</p><p>All five that leave are other brands. All five that arrive are Burton, the word that now leads the title.</p></div>
-        <div class="step"><p><span class="gemma">EmbeddingGemma</span> keeps the same ten neighbors for both versions. A couple swap places; none leave.</p></div>
-      </div>
-    </section>
-
-    <section class="prose">
-      <p>Across all <span data-stat="n_titles">404</span> titles, moving the word changed at least one of the ten nearest products for <b><span data-stat="nbr_any_q">76%</span></b> of titles under Qwen3 and <span data-stat="nbr_any_g">59%</span> under EmbeddingGemma.</p>
-      <p>Three or more changed for <b><span data-stat="nbr_3_q">21.5%</span></b> of titles under Qwen3, against <span data-stat="nbr_3_g">3.5%</span> under EmbeddingGemma.</p>
-    </section>
-
-    <!-- ============ Chapter 6: length -->
-    <section class="prose">
-      <h2><span class="chapter-num">Chapter 6</span>Short titles move the most</h2>
+      <h3 id="appendix-length">A2. Short titles move the most</h3>
       <p>One word is a bigger share of a short title. Qwen3's shifts shrink as titles get longer: the median is <span data-stat="len_short_q_pct">6.8%</span> for titles of <span data-stat="len_short">2–12 words</span> and <span data-stat="len_long_q_pct">3.1%</span> for <span data-stat="len_long">29–39 words</span> (Spearman ρ = <span data-stat="rho_q">−0.46</span>). EmbeddingGemma's shifts don't depend on length at all (ρ = <span data-stat="rho_g">0.00</span>).</p>
     </section>
     <div class="inline-figure" id="fig-length">

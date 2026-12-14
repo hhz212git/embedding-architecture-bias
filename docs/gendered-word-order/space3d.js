@@ -4,7 +4,9 @@
 // example's two versions under EmbeddingGemma, then the same close-up under Qwen3 (the products
 // morph from one model's layout to the other's; Qwen3's layout was aligned to EmbeddingGemma's).
 
-const INK = "#1b1b1f", MUTED = "#5f6068", WORD = "#6d28d9", DOT = "#9a9aa6", CAT = "#4b4b55";
+const INK = "#1b1b1f", MUTED = "#5f6068", DOT = "#9a9aa6", CAT = "#4b4b55";
+// the line between the two versions takes the theme's color (assets/style.css)
+const WORD = getComputedStyle(document.documentElement).getPropertyValue("--mark-line").trim() || "#6d28d9";
 
 export function spaceChart(el, { models: [G, Q], ex, showTip, hideTip, reducedMotion }) {
   const root = d3.select(el);

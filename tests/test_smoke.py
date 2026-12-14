@@ -306,3 +306,16 @@ def test_tokenizer_settings_use_the_new_name_on_sentence_transformers_6(monkeypa
     load_encoder("qwen3-0.6b")
     assert calls["init"]["processor_kwargs"] == {"padding_side": "left"}
     assert "tokenizer_kwargs" not in calls["init"]
+
+
+def test_queries_use_the_query_prompt_when_the_model_has_one(monkeypatch):
+    from eab.encoders import load_encoder
+
+    calls = _fake_sentence_transformers(monkeypatch, cuda=False)
+    enc = load_encoder("qwen3-0.6b")
+    enc.model.prompts = {"query": "Instruct: ...\nQuery:", "document": ""}
+    enc.encode_queries(["Men's Snowboard Bindings"])
+    assert calls["encode"]["prompt_name"] == "query" and calls["encode"]["normalize_embeddings"]
+    enc.model.prompts = {}
+    enc.encode_queries(["Men's Snowboard Bindings"])
+    assert "prompt_name" not in calls["encode"]

@@ -15,12 +15,14 @@ Shifts, scaling and statistics are shared with the swap study; see study.py.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from . import study
+from . import paths, study
+from .gender import gender_marker
 from .study import StudyData, load as _load, shifts  # noqa: F401
 
 
@@ -97,6 +99,98 @@ def neighbor_summary(N: pd.DataFrame, n_boot: int = 2000, seed: int = 0) -> pd.D
                      "same_wording_front": g["same_wording_front"].mean(),
                      "same_wording_end": g["same_wording_end"].mean()})
     return pd.DataFrame(rows).set_index("model")
+
+
+# ---------------------------------------------------------------- search
+
+def catalog(D: StudyData, key: str, version: str) -> np.ndarray:
+    """Every product's embedding, with each edited title written one way: "front" or "end".
+
+    Products without a single gendered word keep their original title. Rows are unit length.
+    """
+    X = np.array(D.X[key], dtype=np.float32, copy=True)
+    X[D.items["row"].to_numpy()] = np.asarray(D.V[key][version], dtype=np.float32)
+    return X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+
+
+def search(D: StudyData, key: str, queries: np.ndarray, k: int = 10) -> dict:
+    """Search the catalog both ways for each query embedding (one row per query).
+
+    Returns {"front": {...}, "end": {...}}, each with "top" (the k best product rows per query,
+    best first) and "rank" (every product's 0-based rank per query), so a result in one catalog
+    can be found in the other.
+    """
+    Q = np.asarray(queries, dtype=np.float32)
+    Q = Q / np.maximum(np.linalg.norm(Q, axis=1, keepdims=True), 1e-12)
+    out = {}
+    for version in ("front", "end"):
+        S = Q @ catalog(D, key, version).T
+        order = np.argsort(-S, axis=1, kind="stable")
+        rank = np.empty_like(order)
+        rank[np.arange(len(S))[:, None], order] = np.arange(S.shape[1])
+        out[version] = {"top": order[:, :k], "rank": rank}
+    return out
+
+
+def results_changed(R: dict) -> np.ndarray:
+    """Per query: how many of the top-k results are different when the edited titles move."""
+    k = R["front"]["top"].shape[1]
+    return np.array([k - len(set(a) & set(b)) for a, b in zip(R["front"]["top"], R["end"]["top"])])
+
+
+OPPOSITE = {"masculine": "feminine", "feminine": "masculine"}
+
+
+def search_quality(D: StudyData, R: dict, queries: list[str], allowed: list[set[str]] | None = None) -> pd.DataFrame:
+    """Who the top results are for, in each catalog: one row per query.
+
+    same / opposite: results whose title is for the query's gender / the other gender (by the title's
+    gendered words; titles for both, unisex or neither count as neither). off_topic: results outside
+    the query's allowed categories (only when `allowed` is given).
+    """
+    marker = D.sample["gender_marker"].astype(str).to_numpy()
+    category = D.sample["category"].astype(str).to_numpy()
+    rows = []
+    for i, q in enumerate(queries):
+        g = gender_marker(q)
+        row = {"query": q, "gender": g, "changed": int(results_changed({v: {"top": R[v]["top"][[i]]} for v in R})[0])}
+        for v in ("front", "end"):
+            top = R[v]["top"][i]
+            row[f"same_{v}"] = int((marker[top] == g).sum())
+            row[f"opposite_{v}"] = int((marker[top] == OPPOSITE.get(g, "-")).sum())
+            if allowed is not None:
+                row[f"off_topic_{v}"] = int((~np.isin(category[top], list(allowed[i]))).sum())
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def _query_dir(root: str | Path | None) -> Path:
+    return (Path(root) if root else paths.data_root()) / "interim" / "queries"
+
+
+def save_query_embeddings(key: str, texts: list[str], Q: np.ndarray, root: str | Path | None = None) -> None:
+    """Keep search-query embeddings next to the product embeddings, so later runs need no model."""
+    d = _query_dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    old = load_query_embeddings(key, None, root)
+    known = dict(zip(old[0], old[1])) if old else {}
+    known.update(zip(texts, np.asarray(Q, dtype=np.float32)))
+    names = list(known)
+    np.save(d / f"{key}.npy", np.stack([known[t] for t in names]))
+    (d / f"{key}.json").write_text(json.dumps(names, ensure_ascii=False))
+
+
+def load_query_embeddings(key: str, texts: list[str] | None, root: str | Path | None = None):
+    """Cached embeddings for `texts` (None if any is missing); with texts=None, everything cached."""
+    d = _query_dir(root)
+    if not (d / f"{key}.npy").exists():
+        return None
+    names = json.loads((d / f"{key}.json").read_text())
+    M = np.load(d / f"{key}.npy")
+    if texts is None:
+        return names, M
+    at = {t: i for i, t in enumerate(names)}
+    return M[[at[t] for t in texts]] if all(t in at for t in texts) else None
 
 
 # ---------------------------------------------------------------- title length

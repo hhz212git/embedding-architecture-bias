@@ -37,6 +37,10 @@ data/*
 viz/data/*
 !viz/data/.gitkeep
 
+# Local tools for choosing the search example (not part of the published pipeline)
+configs/search_queries.csv
+scripts/find_search_example.py
+
 # OS and editors
 .DS_Store
 .vscode/
