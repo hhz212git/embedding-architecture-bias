@@ -1,7 +1,7 @@
 // The move study story: loads data/move.json (written by scripts/export_site.py) and draws
 // every chart on the page. Scroll-driven figures redraw for each step; the rest are static
 // charts with hover tooltips and a table view.
-import { scrolly, fillStats, progressBar, onResize, reducedMotion } from "../assets/scrolly.js";
+import { scrolly, fillStats, progressBar, onResize, reducedMotion, chapterBar } from "../assets/scrolly.js";
 import { spaceChart } from "./space3d.js";
 
 const data = await d3.json("data/move.json");
@@ -37,6 +37,7 @@ Object.assign(data.stats, {
 });
 fillStats(data.stats);
 progressBar();
+chapterBar();
 
 // ---------- tooltip
 const tip = d3.select("body").append("div").attr("class", "tooltip").attr("aria-hidden", "true");
@@ -58,7 +59,7 @@ const titleTip = (t) =>
 // ---------- helpers
 function figSize(el, { maxH = 640, minH = 380 } = {}) {
   const w = el.clientWidth;
-  const h = Math.max(minH, Math.min(maxH, window.innerHeight - (isNarrow() ? 70 : 90)));
+  const h = Math.max(minH, Math.min(maxH, window.innerHeight - 112));
   return { w, h };
 }
 const SANS = getComputedStyle(document.body).fontFamily;

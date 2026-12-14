@@ -110,7 +110,7 @@ python scripts/analyze.py --model tfidf --projection pca
 
 ## Website
 
-The studies are written up as scrolling data stories in `docs/`: plain HTML, CSS and JavaScript with [D3](https://d3js.org) and [Scrollama](https://github.com/russellsamora/scrollama) loaded from a CDN, so there is no build step. `docs/index.html` is the homepage. Each study has its own folder (`docs/gendered-word-order/` for the Gendered Word Order study) with an `index.html`, a script that draws the charts, and JSON files of results. The tabs at the top of every page come from the list of studies in `docs/assets/site.js`; to add a study, add it there and give it a card on the homepage.
+The studies are written up as scrolling data stories in `docs/`: plain HTML, CSS and JavaScript with [D3](https://d3js.org) and [Scrollama](https://github.com/russellsamora/scrollama) loaded from a CDN, so there is no build step. `docs/index.html` is the homepage. Each study has its own folder (`docs/gendered-word-order/` for the Gendered Word Order Study) with an `index.html`, a script that draws the charts, and JSON files of results. The tabs at the top of every page come from the list of studies in `docs/assets/site.js`; to add a study, add it there and give it a card on the homepage.
 
 After a pipeline run, refresh the story's data and preview the site:
 

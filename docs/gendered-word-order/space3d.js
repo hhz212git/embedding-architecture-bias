@@ -237,7 +237,7 @@ export function spaceChart(el, { models: [G, Q], ex, showTip, hideTip, reducedMo
   function render() {
     root.selectAll("*").remove();
     const w = el.clientWidth;
-    const h = Math.max(380, Math.min(680, window.innerHeight - (window.innerWidth < 900 ? 120 : 140)));
+    const h = Math.max(360, Math.min(680, window.innerHeight - (window.innerWidth < 900 ? 150 : 180)));
     const wrapDiv = root.append("div").attr("class", "space-wrap");
     canvas = wrapDiv.append("canvas").attr("class", "space-canvas")
       .attr("role", "img")

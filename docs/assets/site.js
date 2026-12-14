@@ -3,7 +3,7 @@
 // data-root is the relative path back to the site's root ("./" or "../").
 
 export const STUDIES = [
-  { slug: "gendered-word-order", name: "Gendered Word Order" },
+  { slug: "gendered-word-order", name: "Gendered Word Order Study" },
 ];
 
 const root = document.body.dataset.root || "./";

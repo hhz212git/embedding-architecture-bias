@@ -42,3 +42,37 @@ export function onResize(fn, wait = 200) {
     t = setTimeout(fn, wait);
   });
 }
+
+/** Keep the current chapter's number and title (and its latest subheading) in the .chapter-bar. */
+export function chapterBar() {
+  const bar = document.querySelector(".chapter-bar");
+  if (!bar) return;
+  const [num, title, sub] = ["cb-num", "cb-title", "cb-sub"].map((c) => bar.querySelector(`.${c}`));
+  const heads = [...document.querySelectorAll("main h2")].filter((h) => h.querySelector(".chapter-num"));
+  const subs = [...document.querySelectorAll("main h3")];
+  const after = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  let current = null, shown = "";
+  const update = () => {
+    const line = (document.querySelector(".topbar")?.offsetHeight || 46) + 12;
+    current = null;
+    for (const h of heads) if (h.getBoundingClientRect().top < line) current = h;
+    let s = null;
+    if (current) {
+      const next = heads[heads.indexOf(current) + 1];
+      for (const h of subs) if (after(current, h) && (!next || after(h, next)) && h.getBoundingClientRect().top < line) s = h;
+    }
+    const key = current ? current.textContent + "|" + (s ? s.textContent : "") : "";
+    if (key === shown) return;
+    shown = key;
+    bar.classList.toggle("on", Boolean(current));
+    if (!current) return;
+    const n = current.querySelector(".chapter-num").textContent;
+    num.textContent = n;
+    title.textContent = current.textContent.replace(n, "").trim();
+    sub.textContent = s ? s.textContent : "";
+  };
+  bar.addEventListener("click", () => current && current.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth" }));
+  window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", update);
+  update();
+}
