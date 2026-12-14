@@ -2,6 +2,8 @@
 #   make test                      CPU tests, no downloads
 #   make all                       download data, then sample, embed, analyze
 #   make embed MODELS="qwen3-4b"   one stage for chosen models
+#   make site-data                 refresh the website's data from the pipeline output
+#   make site                      preview the website at http://localhost:8000
 
 PYTHON ?= python
 MODELS ?= tfidf embeddinggemma-300m qwen3-0.6b
@@ -13,7 +15,7 @@ MODEL_ARGS = $(foreach m,$(MODELS),--model $(m))
 CATEGORY_ARGS = $(if $(wildcard $(CATEGORIES)),--categories $(CATEGORIES),)
 DEVICE_ARGS = $(if $(DEVICE),--device $(DEVICE),)
 
-.PHONY: install test data categories sample embed analyze all
+.PHONY: install test data categories sample embed analyze all site-data site
 
 install:
 	$(PYTHON) -m pip install -e ".[all]"
@@ -37,3 +39,9 @@ analyze:
 	$(PYTHON) scripts/analyze.py $(MODEL_ARGS)
 
 all: data sample embed analyze
+
+site-data:
+	$(PYTHON) scripts/export_site.py
+
+site:
+	$(PYTHON) -m http.server --directory docs 8000

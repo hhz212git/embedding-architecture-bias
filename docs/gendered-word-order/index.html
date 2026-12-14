@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gendered Word Order · Embedding Bias Studies</title>
+  <meta name="description" content="Move one gendered word in a product title and a causal embedding model moves the product about three times as far as a bidirectional one. A scrolling data story built on 404 Amazon UK product titles.">
+  <meta property="og:title" content="Gendered Word Order: same words, different product">
+  <meta property="og:description" content="Move one word in a product title and a causal embedding model moves the product about three times as far as a bidirectional one.">
+  <meta property="og:type" content="article">
+  <link rel="stylesheet" href="../assets/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/scrollama@3.2.0/build/scrollama.min.js"></script>
+  <script type="module" src="../assets/site.js"></script>
+  <script type="module" src="move.js"></script>
+</head>
+<body data-page="gendered-word-order" data-root="../">
+  <div class="progress" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="../">Embedding Bias Studies</a>
+    <nav class="tabs" aria-label="Pages"></nav>
+    <a class="gh" href="https://github.com/hhz212git/embedding-architecture-bias"><span class="long">Code and data on </span>GitHub</a>
+  </header>
+
+  <main>
+    <!-- ============ Hero -->
+    <section class="hero">
+      <span class="kicker">Study 1 · Gendered Word Order</span>
+      <h1>Same words, different product</h1>
+      <p class="dek">Move one gendered word from the front of an Amazon product title to the end, and a causal embedding model moves the product about three times as far as a bidirectional one.</p>
+      <p class="byline">By Howard Zhang · Data from <span data-stat="n_products">6,241</span> Amazon UK listings</p>
+      <p class="cue">Scroll to read</p>
+    </section>
+
+    <!-- ============ Intro -->
+    <section class="prose">
+      <p>Search engines and recommendation systems don't compare product titles word by word. They turn each title into an <b>embedding</b>: a long list of numbers that places the product at a point in space. Products whose points sit close together are treated as similar. They show up together in search results and in "customers also viewed".</p>
+      <p>A good embedding should care about what a title says, not the order it says it in. "Mens Burton snowboard bindings" and "Burton snowboard bindings Mens" describe the same product.</p>
+      <p class="pull">So what happens when an embedding does care about order?</p>
+      <p>Then how a product relates to other products in the embedding space depends on how its title happens to be written, not on what the product is. Two sellers listing the same bindings, one leading with the brand and one with the audience, could end up in different neighborhoods: shown for different searches, next to different products. Nothing about the product differs, so nobody would think to check.</p>
+      <p>Word order would also become a hidden lever. A seller who learned which words to put first could move a product toward a better neighborhood without changing anything about it, and results would shift whenever a catalog reformatted its titles. For a gendered word like <i>Mens</i>, position could decide whether a product is grouped with other products for the same audience or with products that share the rest of its title.</p>
+
+      <h3>The hypothesis</h3>
+      <p>Many of today's strongest embedding models are built from large language models, the kind that power chatbots. Some keep the way those models read: strictly left to right, so each word is understood only in light of the words before it. These are <b>causal</b> models. Others are rebuilt to read the whole title at once, each word in light of every other. These are <b>bidirectional</b> models.</p>
+      <p>Our hypothesis: <b>a causal embedding model is more sensitive to word order than a bidirectional one.</b> Moving one word in a title should move the product further in a causal model's space, and change more of the products around it.</p>
+
+      <h3>The test</h3>
+      <p>We took <span data-stat="n_products">6,241</span> listings across <span data-stat="n_categories">20</span> categories of the <a href="https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023">Amazon UK Products Dataset 2023</a> on Kaggle and kept the <span data-stat="n_titles">404</span> titles that contain exactly one gendered word or phrase, such as <i>Mens</i>, <i>Women's</i>, <i>Girls</i> or <i>for Her</i>: <span data-stat="n_masc">158</span> masculine and <span data-stat="n_fem">246</span> feminine, in <span data-stat="n_title_categories">15</span> categories. Gendered words suit the test because they are common in product titles and moving one doesn't change what the product is.</p>
+      <p>For each title we built two versions, one with the gendered word moved to the front and one with it moved to the end. Nothing else changed. We gave both versions to two embedding models of similar size, one causal and one bidirectional, which Chapter 2 introduces.</p>
+
+      <h3>The measure</h3>
+      <p>For each title and model we measure the <b>shift</b>: how far apart the two versions land. We take the cosine distance between their embeddings and divide it by the model's typical distance between two unrelated products, which puts both models on the same scale. A shift of 0% means the model didn't notice the move. A shift of 100% means the product moved as far as the gap to a random other product.</p>
+      <p>If the hypothesis holds, the causal model's shift should be larger for most of the <span data-stat="n_titles">404</span> titles. Both models see the same titles, so we compare them title by title with a paired test (Wilcoxon signed-rank). We also count how many of each version's ten nearest products change, which is the closest thing in our data to what a shopper would see.</p>
+    </section>
+
+    <!-- ============ Chapter 1: the test, on one title (no results here) -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 1</span>One title, two versions</h2>
+    </section>
+    <section class="scrolly" id="ch-title">
+      <div class="figure"><div class="fig-inner" id="fig-title"></div></div>
+      <div class="steps">
+        <div class="step"><p>Here is a real listing: <span class="title-quote" data-stat="ex_title">Burton Malavita EST Mens Snowboard Bindings</span>.</p><p>The word <span class="word" data-stat="ex_word">Mens</span> tells a shopper who the bindings are for.</p></div>
+        <div class="step"><p>Move <span class="word" data-stat="ex_word">Mens</span> to the front of the title.</p></div>
+        <div class="step"><p>Now make a second version with <span class="word" data-stat="ex_word">Mens</span> at the end.</p><p>Same six words, same product. Only the order differs.</p></div>
+        <div class="step"><p>An embedding model turns each version into a point in space.</p><p>If the model ignored word order, the two points would sit on top of each other. If it doesn't, they land apart. The gap between them is the <b>shift</b>.</p></div>
+        <div class="step"><p>A gap on its own means little, because some models pack every product close together. So we divide it by the typical distance between two unrelated products.</p><p>0% means the model didn't notice the move. 100% means the product moved as far as a random other product.</p></div>
+        <div class="step"><p>We also look at each version's ten nearest products, the ones a search or a "similar items" shelf would show.</p><p>Products near one version but not the other are neighbors that changed.</p></div>
+      </div>
+    </section>
+
+    <!-- ============ Chapter 2: the models, and why order matters to one of them -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 2</span>Two models, two ways of reading</h2>
+      <p>A fair test needs two models that read text differently and are as alike as possible in everything else. We picked EmbeddingGemma and Qwen3-Embedding.</p>
+      <p><span class="gemma">EmbeddingGemma</span>, from Google DeepMind, starts from the Gemma 3 language model but is rebuilt as an encoder that reads in both directions. It makes its embedding by averaging over every word. <span class="qwen">Qwen3-Embedding</span>, from Alibaba's Qwen team, starts from the Qwen3 language model and keeps its left-to-right reading. Its embedding comes from a marker token added after the last word, the only position that has seen the whole title.</p>
+
+      <h3>Why the two are comparable</h3>
+      <ul>
+        <li><b>Same job.</b> Both are trained specifically to produce embeddings for search, clustering and similarity, by learning from pairs of related texts. Neither is a chatbot used off the shelf.</li>
+        <li><b>Same generation.</b> Both came out in 2025, both start from a recent language-model family, both cover more than 100 languages, and both were among the strongest open embedding models of their size when released.</li>
+        <li><b>Similar size.</b> 308 million and 600 million parameters, in 24 and 28 layers. Qwen3 is the larger of the two, so any extra sensitivity can't be blamed on it being smaller.</li>
+        <li><b>Same treatment.</b> Both ran through the same code on the same titles, with normalized embeddings, and the typical-distance measure puts their shifts on one scale.</li>
+      </ul>
+    </section>
+    <div class="spec-wrap">
+      <table class="spec">
+        <thead>
+          <tr><th></th><th><span class="key-dot" style="background:#2B6CB0"></span>EmbeddingGemma-300M</th><th><span class="key-dot" style="background:#C05621"></span>Qwen3-Embedding-0.6B</th></tr>
+        </thead>
+        <tbody>
+          <tr><th>Made by</th><td>Google DeepMind</td><td>Alibaba (Qwen team)</td></tr>
+          <tr><th>Released</th><td>2025</td><td>2025</td></tr>
+          <tr><th>Starts from</th><td>Gemma 3, adapted into an encoder</td><td>Qwen3-0.6B language model</td></tr>
+          <tr class="diff"><th>Reads text</th><td>In both directions</td><td>Left to right</td></tr>
+          <tr class="diff"><th>Embedding taken from</th><td>The average of all words</td><td>The final token</td></tr>
+          <tr><th>Parameters</th><td>308 million</td><td>0.6 billion</td></tr>
+          <tr><th>Layers</th><td>24</td><td>28</td></tr>
+          <tr><th>Numbers per embedding</th><td>768</td><td>1,024</td></tr>
+          <tr><th>Trained for</th><td>Embeddings</td><td>Embeddings</td></tr>
+          <tr><th>Languages</th><td>100+</td><td>100+</td></tr>
+        </tbody>
+      </table>
+      <p class="fig-caption">The two highlighted rows are the difference under test. Sources: the <a href="https://ai.google.dev/gemma/docs/embeddinggemma/model_card">EmbeddingGemma model card</a> and <a href="https://arxiv.org/abs/2509.20354">paper</a>, and the <a href="https://huggingface.co/Qwen/Qwen3-Embedding-0.6B">Qwen3-Embedding model card</a> and <a href="https://arxiv.org/abs/2506.05176">paper</a>.</p>
+    </div>
+    <section class="prose">
+      <h3>Architectural differences between bidirectional and causal embedding models</h3>
+    </section>
+    <section class="scrolly" id="ch-attn">
+      <div class="figure"><div class="fig-inner" id="fig-attn"></div></div>
+      <div class="steps">
+        <div class="step"><p>Inside the model, each word looks at other words to work out what it means. The grid shows who can look at whom: each row is a word being read, each column a word it can see.</p><p>In a <b>bidirectional</b> model like <span class="gemma">EmbeddingGemma</span>, every word sees every word. <span class="word" data-stat="ex_word">Mens</span> informs all of them, wherever it sits.</p></div>
+        <div class="step"><p>A <b>causal</b> model like <span class="qwen">Qwen3</span> hides the future: a word can see only itself and the words before it.</p><p>With <span class="word" data-stat="ex_word">Mens</span> at the front, every later word is read in light of it.</p></div>
+        <div class="step"><p>Move <span class="word" data-stat="ex_word">Mens</span> to the end and the brand, the model name and the product type are all read without it.</p></div>
+        <div class="step"><p>Qwen3 takes its embedding from the last position, which does see every word. So <span class="word" data-stat="ex_word">Mens</span> isn't lost. But everything before it was read differently, and that can change the result.</p></div>
+      </div>
+    </section>
+
+    <!-- ============ Chapter 3: the example, measured -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 3</span>Experiment Results: how the embedding moved for one product</h2>
+    </section>
+    <section class="scrolly" id="ch-umap">
+      <div class="figure"><div class="fig-inner" id="fig-umap"></div></div>
+      <div class="steps">
+        <div class="step"><p>First, a picture of the space itself. Each dot is one of the <span data-stat="n_products">6,241</span> products, placed by <span class="gemma">EmbeddingGemma</span>.</p><p>UMAP squeezes its 768 coordinates into 3 while trying to keep each product next to the products it was near. Drag to turn it, and hover over a dot to see the product.</p></div>
+        <div class="step"><p>The darker dots are the <span data-stat="space_n_cat">309</span> snowboard bindings in the sample. Products of the same kind end up close together.</p></div>
+        <div class="step"><p>Zoom in on our title. The two versions, <span class="word" data-stat="ex_word">Mens</span> first and <span class="word" data-stat="ex_word">Mens</span> last, land close together. Hover over the dots around them to see what sits nearby.</p></div>
+        <div class="step"><p>Now <span class="qwen">Qwen3</span>'s map of the same products, turned to line up with EmbeddingGemma's. Here the two versions land further apart.</p></div>
+        <div class="step"><p>A caution: to fit hundreds of coordinates into three, UMAP keeps neighborhoods but stretches and squeezes distances. In this picture Qwen3's gap is <span data-stat="space_ratio">2.4×</span> EmbeddingGemma's. Measured with every coordinate, it's <span data-stat="ex_ratio">7.3×</span>.</p><p>The bars below work with the real coordinates.</p></div>
+      </div>
+    </section>
+    <section class="scrolly" id="ch-vec">
+      <div class="figure"><div class="fig-inner" id="fig-vec"></div></div>
+      <div class="steps">
+        <div class="step"><p>Every point in that space has coordinates, like a point on a map. A map needs two; <span class="gemma">EmbeddingGemma</span> uses 768 and <span class="qwen">Qwen3</span> uses 1,024.</p><p>Here is the title with <span class="word" data-stat="ex_word">Mens</span> first, placed by EmbeddingGemma's first two coordinates.</p></div>
+        <div class="step"><p>Now line the coordinates up and draw each one as a bar, up if positive and down if negative. These are the first 48 of EmbeddingGemma's 768, for both versions of the title. The first two are the ones from the map.</p><p>The two rows are nearly identical. The bottom row is the difference between them, scaled 8× so it's visible at all. Hover over any bar to read its values.</p></div>
+        <div class="step"><p><span class="qwen">Qwen3</span>'s two versions differ more. Its difference row is visibly taller.</p><p>Its coordinates are its own: coordinate 1 in Qwen3 has nothing to do with coordinate 1 in EmbeddingGemma.</p></div>
+        <div class="step"><p>Measured over every number in the list, EmbeddingGemma moved the bindings <b><span data-stat="ex_g_pct">0.6%</span></b> of the way to an unrelated product. Qwen3 moved them <b><span data-stat="ex_q_pct">4.6%</span></b>, <span data-stat="ex_ratio">7.3×</span> as far.</p><p>One title proves nothing, though.</p></div>
+      </div>
+    </section>
+
+    <!-- ============ Chapter 4: 404 titles -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 4</span>It isn't one title. It's nearly all of them.</h2>
+      <p>We ran the same test on all <span data-stat="n_titles">404</span> titles: two versions of each, both models, one shift per title per model.</p>
+    </section>
+    <section class="scrolly" id="ch-swarm">
+      <div class="figure"><div class="fig-inner" id="fig-swarm"></div></div>
+      <div class="steps">
+        <div class="step"><p>Each dot is one title. For <span class="gemma">EmbeddingGemma</span>, the typical title moved <b><span data-stat="median_g_pct">1.2%</span></b> of the way to an unrelated product.</p></div>
+        <div class="step"><p>For <span class="qwen">Qwen3</span>, the typical title moved <b><span data-stat="median_q_pct">3.9%</span></b>, and the tail runs much further right.</p></div>
+        <div class="step"><p>Now put each title's two scores side by side. Titles above the diagonal moved more under Qwen3.</p><p><span class="stat"><span data-stat="n_q_larger">379</span> of <span data-stat="n_titles">404</span></span>That's <span data-stat="share_q_larger">94%</span> of titles. The typical Qwen3 move is <b><span data-stat="ratio">3.3×</span></b> the EmbeddingGemma move (95% interval <span data-stat="ratio_ci">3.0–3.7×</span>).</p></div>
+        <div class="step"><p>The snowboard bindings sit here: <span data-stat="ex_g_pct">0.6%</span> under EmbeddingGemma, <span data-stat="ex_q_pct">4.6%</span> under Qwen3.</p></div>
+        <div class="step"><p>A gap this consistent is not chance. A Wilcoxon signed-rank test on the paired scores gives <span data-stat="wilcoxon_p">p ≈ 3 × 10⁻⁶⁵</span>.</p><p>Titles in the same category aren't independent, so we also counted each category once: Qwen3 moved titles more in <b><span data-stat="cat_larger">13 of 15</span></b> categories (<span data-stat="cat_p">p = 0.007</span>).</p></div>
+      </div>
+    </section>
+
+    <div class="inline-figure" id="fig-cats">
+      <h4>Qwen3 moves titles more in almost every category</h4>
+      <p class="sub">Median shift per category, as a share of the distance to an unrelated product</p>
+    </div>
+
+    <!-- ============ Chapter 5: neighbors -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 5</span>What a shopper would notice</h2>
+      <p>A few percent sounds small. What matters is whether the product lands among different neighbors, because the nearest products are what a search or a "similar items" shelf would show. So for each version we listed the ten closest products among all <span data-stat="n_products">6,241</span>.</p>
+    </section>
+    <section class="scrolly" id="ch-nbrs">
+      <div class="figure"><div class="fig-inner" id="fig-nbrs"></div></div>
+      <div class="steps">
+        <div class="step"><p>With <span class="word" data-stat="ex_word">Mens</span> at the front, <span class="qwen">Qwen3</span> places the bindings among snowboard bindings from several brands.</p></div>
+        <div class="step"><p>With <span class="word" data-stat="ex_word">Mens</span> at the end, <b><span data-stat="ex_changed_q">5</span> of the 10</b> neighbors change.</p><p>All five that leave are other brands. All five that arrive are Burton, the word that now leads the title.</p></div>
+        <div class="step"><p><span class="gemma">EmbeddingGemma</span> keeps the same ten neighbors for both versions. A couple swap places; none leave.</p></div>
+      </div>
+    </section>
+
+    <section class="prose">
+      <p>Across all <span data-stat="n_titles">404</span> titles, moving the word changed at least one of the ten nearest products for <b><span data-stat="nbr_any_q">76%</span></b> of titles under Qwen3 and <span data-stat="nbr_any_g">59%</span> under EmbeddingGemma.</p>
+      <p>Three or more changed for <b><span data-stat="nbr_3_q">21.5%</span></b> of titles under Qwen3, against <span data-stat="nbr_3_g">3.5%</span> under EmbeddingGemma.</p>
+    </section>
+
+    <!-- ============ Chapter 6: length -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 6</span>Short titles move the most</h2>
+      <p>One word is a bigger share of a short title. Qwen3's shifts shrink as titles get longer: the median is <span data-stat="len_short_q_pct">6.8%</span> for titles of <span data-stat="len_short">2–12 words</span> and <span data-stat="len_long_q_pct">3.1%</span> for <span data-stat="len_long">29–39 words</span> (Spearman ρ = <span data-stat="rho_q">−0.46</span>). EmbeddingGemma's shifts don't depend on length at all (ρ = <span data-stat="rho_g">0.00</span>).</p>
+    </section>
+    <div class="inline-figure" id="fig-length">
+      <h4>The causal model is most sensitive when titles are short</h4>
+      <p class="sub">Median shift by title length, with titles split into five groups of similar size</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="inner">
+      <p><b>Data:</b> <a href="https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023">Amazon UK Products Dataset 2023</a> by Asaniczka on Kaggle, used under the <a href="https://opendatacommons.org/licenses/by/1-0/">Open Data Commons Attribution License (ODC-By 1.0)</a>.</p>
+      <p><b>Code:</b> the pipeline, notebooks and this page are at <a href="https://github.com/hhz212git/embedding-architecture-bias">github.com/hhz212git/embedding-architecture-bias</a>.</p>
+      <p>Built with <a href="https://d3js.org">D3</a> and <a href="https://github.com/russellsamora/scrollama">Scrollama</a>.</p>
+    </div>
+  </footer>
+  <noscript><p class="prose">The charts on this page need JavaScript.</p></noscript>
+</body>
+</html>

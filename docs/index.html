@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Embedding Bias Studies</title>
+  <meta name="description" content="Experiments on how the architecture of an embedding model, causal or bidirectional, changes where a product lands in embedding space. Told as scrolling data stories built on real Amazon product titles.">
+  <meta property="og:title" content="Embedding Bias Studies">
+  <meta property="og:description" content="Does the way an embedding model reads, left to right or all at once, change where a product lands?">
+  <link rel="stylesheet" href="assets/style.css">
+  <script type="module" src="assets/site.js"></script>
+</head>
+<body data-page="home" data-root="./">
+  <header class="topbar">
+    <a class="brand" href="./">Embedding Bias Studies</a>
+    <nav class="tabs" aria-label="Pages"></nav>
+    <a class="gh" href="https://github.com/hhz212git/embedding-architecture-bias"><span class="long">Code and data on </span>GitHub</a>
+  </header>
+
+  <main>
+    <section class="hero home-hero">
+      <span class="kicker">Embedding Bias Studies</span>
+      <h1>How a model reads shapes what it finds</h1>
+      <p class="dek">Search and recommendations run on embeddings: lists of numbers that place each product at a point in space. These studies test whether the way an embedding model reads, left to right or all at once, changes where a product lands.</p>
+      <p class="byline">By Howard Zhang</p>
+    </section>
+
+    <section class="prose">
+      <h2>The question</h2>
+      <p>Many of today's strongest embedding models are built from large language models, the kind behind chatbots. Some keep the chatbot's way of reading: strictly left to right, with each word understood only in light of the words before it. These are <b>causal</b> models. Others are rebuilt to read the whole text at once. These are <b>bidirectional</b> models.</p>
+      <p>If the way a model reads leaves a mark on its embeddings, the same product can land in a different place depending on how its title happens to be written. It would then show up in different searches and next to different products, though nothing about the product changed.</p>
+      <p>Each study takes one edit that shouldn't change what a product is, applies it to real listings, and measures how far a causal and a bidirectional model move the product.</p>
+    </section>
+
+    <section class="prose">
+      <h2>Studies</h2>
+      <div class="cards stack">
+        <a class="card study-card" href="gendered-word-order/">
+          <span class="kicker">Study 1</span>
+          <h3>Gendered Word Order</h3>
+          <p class="q">Move one gendered word, such as <i>Mens</i> or <i>Women's</i>, from the front of a product title to the end. Does the product move?</p>
+          <p class="finding"><span class="big" data-stat="ratio">3.3×</span><span>The causal model moved titles about <span data-stat="ratio">3.3×</span> as far as the bidirectional one, and further on <span data-stat="share_q_larger">94%</span> of <span data-stat="n_titles">404</span> titles.</span></p>
+          <span class="more">Read the study →</span>
+        </a>
+        <div class="card soon">
+          <span class="kicker">Coming next</span>
+          <h3>More studies</h3>
+          <p class="q">Further edits on the same products and models.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="prose">
+      <h2>How every study works</h2>
+      <div class="callouts">
+        <div class="callout"><span class="n" data-stat="n_products">6,241</span>Amazon UK product listings across <span data-stat="n_categories">20</span> categories</div>
+        <div class="callout"><span class="n">2 models</span>one causal and one bidirectional, similar in size and purpose</div>
+        <div class="callout"><span class="n">1 edit</span>per study, chosen so the product stays the same</div>
+        <div class="callout"><span class="n">Paired</span>every title is measured under both models and compared title by title</div>
+      </div>
+      <p><b>The models.</b> <span class="gemma">EmbeddingGemma-300M</span> from Google DeepMind reads in both directions. <span class="qwen">Qwen3-Embedding-0.6B</span> from Alibaba's Qwen team reads left to right. Both were released in 2025 and trained specifically to produce embeddings for search and similarity.</p>
+      <p><b>The measure.</b> The <b>shift</b> is how far a product's embedding moves after the edit, as a share of the typical distance between two unrelated products. That puts both models on one scale: 0% means the model didn't notice the edit, 100% means the product moved as far as a random other product. Each study also checks what a shopper would see: how many of the ten nearest products change.</p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="inner">
+      <p><b>Data:</b> <a href="https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023">Amazon UK Products Dataset 2023</a> by Asaniczka on Kaggle, used under the <a href="https://opendatacommons.org/licenses/by/1-0/">Open Data Commons Attribution License (ODC-By 1.0)</a>.</p>
+      <p><b>Code:</b> the pipeline, notebooks and this site are at <a href="https://github.com/hhz212git/embedding-architecture-bias">github.com/hhz212git/embedding-architecture-bias</a>.</p>
+    </div>
+  </footer>
+
+  <script type="module">
+    // Fill the study card's numbers from the study's own results file.
+    import { fillStats } from "./assets/scrolly.js";
+    fetch("gendered-word-order/data/move.json")
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((d) => fillStats(d.stats))
+      .catch(() => {});
+  </script>
+</body>
+</html>

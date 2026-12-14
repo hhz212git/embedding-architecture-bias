@@ -46,7 +46,8 @@ notebooks/        run_pipeline.ipynb (pipeline, step by step), explore.ipynb (ch
 configs/          curated category list
 tests/            CPU-only tests, no model downloads
 viz/              front end; viz/data/ holds the committed bundle
-Makefile          one target per stage: make data, sample, embed, analyze, all, test
+docs/             the public website (GitHub Pages): a homepage and one scrolling story per study, e.g. docs/gendered-word-order/
+Makefile          one target per stage: make data, sample, embed, analyze, all, test, site-data, site
 .env.example      template for .env (tokens and data location; .env is gitignored)
 ```
 
@@ -106,6 +107,21 @@ python scripts/analyze.py --model tfidf --projection pca
 ```
 
 `notebooks/run_pipeline.ipynb` runs the same stages one cell at a time. **Explore:** open `notebooks/explore.ipynb` and run all; it reads the pipeline's output from the data root. Distances are compared across models only after dividing by each model's typical distance between two random products, because some models crowd every embedding together.
+
+## Website
+
+The studies are written up as scrolling data stories in `docs/`: plain HTML, CSS and JavaScript with [D3](https://d3js.org) and [Scrollama](https://github.com/russellsamora/scrollama) loaded from a CDN, so there is no build step. `docs/index.html` is the homepage. Each study has its own folder (`docs/gendered-word-order/` for the Gendered Word Order study) with an `index.html`, a script that draws the charts, and JSON files of results. The tabs at the top of every page come from the list of studies in `docs/assets/site.js`; to add a study, add it there and give it a card on the homepage.
+
+After a pipeline run, refresh the story's data and preview the site:
+
+```bash
+make site-data
+make site
+```
+
+Then open http://localhost:8000 in a browser. `make site-data` runs `scripts/export_site.py`, which reads the pipeline output under the data root and rewrites `docs/gendered-word-order/data/move.json`. It also writes `docs/gendered-word-order/data/space.json`, the 3D UMAP layouts behind the story's 3D view; that step needs umap-learn (included in `.[all]`), and `python scripts/export_site.py --skip-space` leaves the existing file alone.
+
+To publish, push to GitHub and turn on Pages once: Settings → Pages → Build and deployment → Deploy from a branch → `main` and `/docs`. The site appears at https://hhz212git.github.io/embedding-architecture-bias/ (Pages on a private repository needs a paid GitHub plan, so make the repository public first).
 
 ## Adding a model
 
