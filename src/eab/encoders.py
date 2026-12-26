@@ -40,6 +40,11 @@ class ModelSpec:
     default: bool = True  # part of the main comparison: embedded and analyzed when no list is given
     half: bool = False  # load in float16 on an NVIDIA GPU, to fit a 4B model in 16 GB; ignored elsewhere
     prompt_name: str | None = None  # sentence-transformers prompt prepended to every text
+    query_prompt_name: str | None = None  # prompt for search queries; None = the model's "query" prompt, if any
+    doc_prefix: str = ""  # literal text before every document, for models that ship no named prompts
+    query_prefix: str = ""  # literal text before every search query, likewise
+    trust_remote_code: bool = False  # the model runs Python files from its Hugging Face repo
+    raw_output: bool = False  # returns unnormalized or int8 vectors: convert and L2-normalize them here
 
 
 _QWEN_NOTES = ("Decoder-only with a causal mask; last-token pooled. Trained for embeddings. Items are "
@@ -93,7 +98,59 @@ REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
     ModelSpec(
         "bge-base", "bidirectional", "cls", "BAAI/bge-base-en-v1.5",
         notes="BERT encoder trained contrastively; CLS pooled.",
+        query_prefix="Represent this sentence for searching relevant passages: ",
         default=False,
+    ),
+    # Added for the second country study (country2.py), to compare architectures. Each is used the way
+    # its model card says; none is part of the word-order studies' main comparison.
+    ModelSpec(
+        "gtr-t5-base", "bidirectional", "mean", "sentence-transformers/gtr-t5-base",
+        notes="Encoder half of T5, trained for retrieval; mean pooled. No prompts.",
+        default=False,
+    ),
+    ModelSpec(
+        "me5-base", "bidirectional", "mean", "intfloat/multilingual-e5-base",
+        notes="XLM-RoBERTa encoder; mean pooled. Needs its 'query: ' and 'passage: ' prefixes.",
+        doc_prefix="passage: ", query_prefix="query: ", default=False,
+    ),
+    ModelSpec(
+        "bge-m3", "bidirectional", "cls", "BAAI/bge-m3",
+        notes="XLM-RoBERTa encoder, multilingual; CLS pooled. No instruction needed.",
+        default=False,
+    ),
+    ModelSpec(
+        "gte-modernbert", "bidirectional", "cls", "Alibaba-NLP/gte-modernbert-base",
+        notes="ModernBERT encoder; CLS pooled. No prompts.",
+        default=False,
+    ),
+    ModelSpec(
+        "granite-r2", "bidirectional", "cls", "ibm-granite/granite-embedding-english-r2",
+        notes="ModernBERT-style encoder trained by IBM; CLS pooled. No prompts.",
+        default=False,
+    ),
+    ModelSpec(
+        "pplx-0.6b", "bidirectional", "mean", "perplexity-ai/pplx-embed-v1-0.6b",
+        notes="Qwen3-0.6B with the causal mask removed and further pretrained with a diffusion objective, so "
+              "every token attends to every token; mean pooled. No prompts. Returns int8 vectors. The "
+              "bidirectional counterpart of Qwen3-Embedding-0.6B.",
+        trust_remote_code=True, raw_output=True, default=False,
+    ),
+    ModelSpec(
+        "harrier-270m", "causal", "last_token", "microsoft/harrier-oss-v1-270m",
+        notes="Gemma 3 270M decoder with its causal mask; last-token pooled. The causal counterpart of "
+              "EmbeddingGemma-300M.",
+        query_prompt_name="web_search_query", default=False,
+    ),
+    ModelSpec(
+        "harrier-0.6b", "causal", "last_token", "microsoft/harrier-oss-v1-0.6b",
+        notes="Qwen3-0.6B decoder with its causal mask; last-token pooled.",
+        query_prompt_name="web_search_query", default=False,
+    ),
+    ModelSpec(
+        "jina-v5-small", "causal", "last_token", "jinaai/jina-embeddings-v5-text-small-retrieval",
+        notes="Qwen3-0.6B decoder with its causal mask; last-token pooled. Distilled from "
+              "Qwen3-Embedding-4B, so not independent of Qwen's training. License: CC BY-NC 4.0.",
+        prompt_name="document", default=False,
     ),
     ModelSpec(
         "clip-b32", "multimodal", "eot", "sentence-transformers/clip-ViT-B-32",
@@ -187,21 +244,53 @@ class SentenceTransformerEncoder(Encoder):
         st_major = int(str(getattr(sentence_transformers, "__version__", "5")).split(".")[0])
         if st_major >= 6 and "tokenizer_kwargs" in kwargs:
             kwargs["processor_kwargs"] = kwargs.pop("tokenizer_kwargs")
+        if spec.trust_remote_code:
+            kwargs["trust_remote_code"] = True
         self.model = SentenceTransformer(spec.hf_id, device=self.device, **kwargs)
+
+    def _encode(self, texts, batch_size: int, progress: bool, extra: dict) -> np.ndarray:
+        X = self.model.encode(list(texts), batch_size=batch_size, normalize_embeddings=not self.spec.raw_output,
+                              convert_to_numpy=True, show_progress_bar=progress, **extra)
+        X = np.asarray(X, dtype=np.float32)
+        return X / np.linalg.norm(X, axis=1, keepdims=True) if self.spec.raw_output else X
 
     def encode(self, texts, batch_size: int = 64):
         extra = {"prompt_name": self.spec.prompt_name} if self.spec.prompt_name else {}
-        X = self.model.encode(list(texts), batch_size=batch_size, normalize_embeddings=True,
-                              convert_to_numpy=True, show_progress_bar=True, **extra)
-        return np.asarray(X, dtype=np.float32)
+        if self.spec.doc_prefix:
+            extra = {"prompt": self.spec.doc_prefix}
+        return self._encode(texts, batch_size, True, extra)
 
     def encode_queries(self, texts, batch_size: int = 64):
-        """Search queries, with the model's own query prompt when it defines one (both main models do)."""
+        """Search queries, with the prompt the model expects before a query, if it has one."""
         prompts = getattr(self.model, "prompts", None) or {}
-        extra = {"prompt_name": "query"} if "query" in prompts else {}
-        X = self.model.encode(list(texts), batch_size=batch_size, normalize_embeddings=True,
-                              convert_to_numpy=True, show_progress_bar=False, **extra)
-        return np.asarray(X, dtype=np.float32)
+        name = self.spec.query_prompt_name or "query"
+        if self.spec.query_prompt_name and name not in prompts:
+            raise KeyError(f"{self.spec.key}: no prompt named {name!r}; the model has {list(prompts)}")
+        extra = {"prompt_name": name} if prompts.get(name) else {}
+        if self.spec.query_prefix:
+            extra = {"prompt": self.spec.query_prefix}
+        return self._encode(texts, batch_size, False, extra)
+
+    def reads_ahead(self) -> bool:
+        """Measured, not assumed: does changing a title's last word change how the model represents its first words?
+
+        False = causal: a word is encoded from the words before it only. True = bidirectional.
+        """
+        import torch
+
+        tok, net = self.model.tokenizer, self.model[0].auto_model
+        a, b = (tok(f"wireless over ear headphones made in {c}", return_tensors="pt").to(self.device)
+                for c in ("Germany", "China"))
+        with torch.no_grad():
+            Ha, Hb = (net(input_ids=x["input_ids"], attention_mask=x["attention_mask"]).last_hidden_state[0].float()
+                      for x in (a, b))
+        n = min(len(Ha), len(Hb))
+        same = (a["input_ids"][0, :n] == b["input_ids"][0, :n]).cpu().numpy()
+        k = int(np.argmin(same)) if not same.all() else n  # words the two titles share at the start
+        if k < 2:
+            raise ValueError(f"{self.spec.key}: the two probe titles share too few tokens")
+        change = (Ha[:k] - Hb[:k]).norm(dim=1) / Ha[:k].norm(dim=1)
+        return bool(change.max().item() > 1e-4)  # causal: 0 up to rounding; even an untrained BERT gives 6e-4
 
     def close(self) -> None:
         del self.model

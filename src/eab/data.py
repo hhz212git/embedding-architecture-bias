@@ -11,9 +11,12 @@ field is missing. Fix by adding an alias here rather than renaming upstream.
 
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 import pandas as pd
+
+from . import paths
 
 REQUIRED = ("item_id", "title", "category")
 
@@ -63,6 +66,45 @@ def load_amazon_uk(path: str | Path) -> pd.DataFrame:
     csv = _resolve_csv(Path(path))
     df = pd.read_csv(csv, low_memory=False)
     return normalize_columns(df, AMAZON_UK_ALIASES, csv.name)
+
+
+# The three stores used by country2.py: same scraper, same months (September-October 2023).
+MARKETS: dict[str, dict[str, str]] = {
+    "UK": {"folder": "amazon_uk", "kaggle": "asaniczka/amazon-uk-products-dataset-2023", "home": "UK"},
+    "US": {"folder": "amazon_us", "kaggle": "asaniczka/amazon-products-dataset-2023-1-4m-products", "home": "USA"},
+    "CA": {"folder": "amazon_ca", "kaggle": "asaniczka/amazon-canada-products-2023-2-1m-products", "home": "Canada"},
+}
+
+
+def market_ready(market: str) -> bool:
+    folder = paths.raw_dir() / MARKETS[market]["folder"]
+    return folder.is_dir() and any(folder.glob("*.csv"))
+
+
+def load_market(market: str, path: str | Path | None = None) -> pd.DataFrame:
+    """One Amazon store's listings: item_id, title, category, stars, reviews (standard schema).
+
+    The US file keeps its category names in a second CSV, joined here on category_id. Titles
+    are unescaped ("&amp;" -> "&") and their whitespace collapsed.
+    """
+    folder = Path(path) if path else paths.raw_dir() / MARKETS[market]["folder"]
+    if not folder.is_dir() or not any(folder.glob("*.csv")):
+        raise FileNotFoundError(f"No Amazon {market} data in {folder}. "
+                                f"Run: python scripts/download_data.py --market {market.lower()}")
+    csv = _resolve_csv(folder)
+    wanted = {c for cs in AMAZON_UK_ALIASES.values() for c in cs} | {"category_id"}
+    wanted -= set(AMAZON_UK_ALIASES["image_url"])
+    df = pd.read_csv(csv, usecols=lambda c: c in wanted, low_memory=False)
+    if "category_id" in df and not set(AMAZON_UK_ALIASES["category"]) & set(df.columns):
+        lookups = [f for f in sorted(folder.glob("*.csv")) if f != csv and "categor" in f.name.lower()]
+        if not lookups:
+            raise FileNotFoundError(f"{csv.name} has category ids only; its categories CSV is missing from {folder}")
+        names = pd.read_csv(lookups[0])
+        df["category_name"] = df["category_id"].map(dict(zip(names["id"], names["category_name"])))
+    df = df.dropna(subset=["title"])
+    out = normalize_columns(df, AMAZON_UK_ALIASES, csv.name)
+    out["title"] = out["title"].map(html.unescape).str.replace(r"\s+", " ", regex=True).str.strip()
+    return out
 
 
 def load_abo(path: str | Path) -> pd.DataFrame:
