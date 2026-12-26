@@ -1,7 +1,7 @@
 // The move study story: loads data/move.json (written by scripts/export_site.py) and draws
 // every chart on the page. Scroll-driven figures redraw for each step; the rest are static
 // charts with hover tooltips and a table view.
-import { scrolly, fillStats, progressBar, onResize, reducedMotion, chapterBar } from "../assets/scrolly.js";
+import { scrolly, fillStats, progressBar, onResize, reducedMotion, chapterBar } from "../assets/scrolly.js?v=2";
 import { spaceChart } from "./space3d.js";
 import { searchChart } from "./search.js";
 

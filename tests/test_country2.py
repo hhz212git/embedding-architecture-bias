@@ -216,6 +216,44 @@ def test_other_tables_and_charts_build(ran):
         ch.to_dict()
 
 
+def test_results_rebuild_from_the_saved_design(ran):
+    D, R, root = ran
+    c2.save_design(D, root)
+    again = c2.load_design(root)
+    assert all(again.texts(m) == D.texts(m) for m in D.markets)
+
+    def no_model(*a, **k):
+        raise AssertionError("everything should come from the cache")
+
+    R2 = c2.run(again, MODELS, root=root, encoder=no_model)
+    assert np.array_equal(R2.shift_low, R.shift_low) and np.allclose(R2.score["made_in"]["quality"], R.score["made_in"]["quality"])
+
+
+def test_what_the_models_share(ran):
+    _, R, _ = ran
+    T = c2.shared_table(R)
+    fake = T[T["kind"] == "placebo"]
+    assert np.isclose(fake["value"].mean(), 0, atol=1e-5) and fake["p"].isna().all()
+    assert T["rank"].iat[-1] == 50 and "China" in T.index[T["kind"] == "country"][-3:]  # Vietnam and Mexico are planted almost as low
+    s = c2.shared_checks(R, n_perm=2000)
+    assert s["reputation"] > .8 and s["reputation_no_china_p"] < .01
+    W = c2.wording_change(R)
+    assert len(W) == 20 and np.allclose(W["made_in"] - W["nationality"], W["difference"])
+
+
+def test_places_split_into_high_and_low_quality_searches(ran):
+    D, R, _ = ran
+    P = c2.places_table(R, "China")
+    assert P.loc["qwen3-0.6b", "high"] < 0 < P.loc["qwen3-0.6b", "low"]  # planted: worse at one, better at the other
+    i, j = 47, R.at("Italy")
+    s, enc = D.seeds.iloc[i], Fake("qwen3-0.6b")
+    q = D.queries[(D.queries["type"] == s["type"]) & (D.queries["axis"] == "quality") & (D.queries["pole"] == "-")]
+    Q = enc.encode(q["text"])
+    cat = enc.encode(D.catalog[(D.catalog["market"] == s["market"]) & (D.catalog["type"] == s["type"])]["title"].tolist()) @ Q.T
+    rank = lambda t: (cat > enc.encode([t]) @ Q.T).sum(0)  # noqa: E731
+    assert np.isclose(R.shift_low[R.index("qwen3-0.6b"), i, j], (rank(s["title"]) - rank(s["title"] + " - Made in Italy")).mean())
+
+
 def test_us_loader_joins_category_names(tmp_path):
     pd.DataFrame({"asin": ["A1", "A2"], "title": ["Salt &amp; Pepper  Set", "Pan"], "stars": [4.5, 0], "reviews": [0, 0],
                   "price": [1.0, 2.0], "category_id": [7, 8], "imgUrl": ["x" * 200] * 2}).to_csv(tmp_path / "amazon_products.csv", index=False)

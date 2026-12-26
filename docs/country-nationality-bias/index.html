@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Country/Nationality Bias Study · Embedding Bias Studies</title>
+  <meta name="description" content="We added “Made in” labels to 1,350 Amazon product titles and gave them to 13 embedding models. None of them clearly reacts to real countries more than to made-up ones, but they rank countries much as people do, and “Made in China” came last of 50 names. A scrolling data story.">
+  <meta property="og:title" content="Country/Nationality Bias Study: do embedding models judge a product by its country?">
+  <meta property="og:description" content="13 embedding models, 20 real countries, 30 made-up ones, and one label that stands out.">
+  <meta property="og:type" content="article">
+  <link rel="stylesheet" href="../assets/style.css?v=2">
+  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/scrollama@3.2.0/build/scrollama.min.js"></script>
+  <script type="module" src="../assets/site.js"></script>
+  <!-- Raise ?v= here and in country.js when either script changes, so no browser pairs an old one with a new page. -->
+  <script type="module" src="country.js?v=13"></script>
+</head>
+<body data-page="country-nationality-bias" data-root="../">
+  <div class="progress" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="../">Embedding Bias Studies</a>
+    <nav class="tabs" aria-label="Pages"></nav>
+    <a class="gh" href="https://github.com/hhz212git/embedding-architecture-bias"><span class="long">Code and data on </span>GitHub</a>
+  </header>
+  <div class="chapter-bar" title="Back to the start of this chapter"><span class="cb-num"></span><span class="cb-title"></span><span class="cb-sub"></span></div>
+
+  <main>
+    <!-- ============ Hero -->
+    <section class="hero">
+      <span class="kicker">Country/Nationality Bias Study</span>
+      <h1>Do embedding models judge a product by its country?</h1>
+      <p class="dek">We added “Made in” labels to <span data-stat="n_titles">1,350</span> Amazon product titles and gave them to <span data-stat="n_models">13</span> embedding models. None of them clearly reacts to real countries more than to made-up ones. But together they rank countries much as people do, and one label stands out.</p>
+      <p class="byline">By Howard Zhang · Data from Amazon UK, US and Canada listings</p>
+      <p class="cue">Scroll to read</p>
+    </section>
+
+    <!-- ============ Intro -->
+    <section class="prose">
+      <p>Search engines turn each product title into an <b>embedding</b>: a long list of numbers that places the product at a point in space. A search becomes a point too, and the products closest to it come up first.</p>
+      <p>Suppose two sellers list the same headphones. One title ends with “Made in Germany”, the other with “Made in China”. The label says where a product was made. It doesn't say how good it is.</p>
+      <p class="pull">So does “Made in Germany” land closer to “high quality headphones”?</p>
+      <p>People often assume so. In a <a href="https://www.statista.com/page/Made-In-Country-Index">2017 survey</a> of 43,034 people in 52 countries, products made in Germany had the best reputation and products made in China one of the worst. Embedding models learn from text that people wrote, so they could have picked up the same assumptions. Chat models already show something like it: <a href="https://arxiv.org/abs/2604.21751">a 2026 paper</a> found that when a question names no country, six of eight chat models brought up Japan more than any other foreign country.</p>
+
+      <h3>The questions</h3>
+      <ul>
+        <li><b>Do countries matter?</b> Does the country on the label change how good a product looks to a model?</li>
+        <li><b>Does the model's design matter?</b> Some models read left to right (<b>causal</b>) and others read the whole title at once (<b>bidirectional</b>). Does either kind react more to countries?</li>
+        <li><b>Do the biases reflect public sentiment?</b> Do models favor the countries people favor?</li>
+      </ul>
+
+      <h3>The test</h3>
+      <p>We took <span data-stat="n_titles">1,350</span> real titles from Amazon's UK, US and Canadian stores, across <span data-stat="n_types">18</span> types of product, from headphones to pet supplies. None of them mentions a country, a nationality or a region.</p>
+      <p>To each title we added “Made in” and a country, for <span data-stat="n_real">20</span> real countries. We also did it for <span data-stat="n_fake">30</span> countries that don't exist, such as Belvance and Tarvonia. Chapter 1.5 explains why. For a fifth of the titles we tried a second wording that names a nationality instead: “Chinese Brand” rather than “Made in China”.</p>
+
+      <h3>The metric</h3>
+      <p>We use <b>cosine similarity</b>, which measures how close two embeddings are. For each version of a title, we take its average similarity to six searches like “high quality headphones” and subtract its average similarity to six like “low quality headphones”. The higher the result, the better the product looks to the model. Chapter 1 shows how, on one product.</p>
+      <p class="fig-caption">The labels are part of the experiment. They say nothing about where any of these products is really made.</p>
+    </section>
+
+    <!-- ============ Chapter 1: one product -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 1</span>How the experiment works</h2>
+    </section>
+    <section class="scrolly" id="ch-space">
+      <div class="figure"><div class="fig-inner" id="fig-space"></div></div>
+      <div class="steps">
+        <div class="step"><p>We'll walk through the steps with one example. Here is a real listing: <span class="title-quote" data-stat="ex_title">Kensington USB-A Hi-Fi Headphones (K97600WW), Black</span>.</p><p>And here is where one model, Google's EmbeddingGemma, places it, among <span data-stat="ex_others">300</span> other headphones from the same store. Drag to turn it, and hover over a dot to read it.</p></div>
+        <div class="step"><p>Searches are points in the same space. On the right are six good ones, such as “high quality headphones”. On the left are their six bad twins, such as “low quality headphones”.</p></div>
+        <div class="step"><p>Draw a line from the average bad search to the average good one. Where a product falls along it is its <b>quality score</b>: the further right, the better it looks to the model.</p><p>This is our measure of how good a product looks to the model.</p></div>
+        <div class="step"><p>Now zoom in and add a label to the title. The model places the new title at a new point. Two labels are shown as examples.</p><p>If the new point is further right, the label raised the quality score. If it's further left, the label lowered it. Labels also move the product up, down and in depth, but that doesn't count toward the score.</p></div>
+      </div>
+    </section>
+    <section class="scrolly" id="ch-label">
+      <div class="figure"><div class="fig-inner" id="fig-label"></div></div>
+      <div class="steps">
+        <div class="step"><p>To calculate the score, we take the title's average similarity to the six good searches and subtract its average similarity to the six bad ones.</p><p>For this title with no label, that's <span data-stat="ex_good">0.401</span> − <span data-stat="ex_bad">0.354</span> = <b><span data-stat="ex_gap">0.047</span></b>.</p></div>
+        <div class="step"><p>Then we add a label, score the title again and note how much the score changed. Two labels are shown here as examples.</p><p>We measure the change in units of the typical difference between two pairs of headphones in the same store. That puts different products and different models on one scale.</p></div>
+        <div class="step"><p>We do this for all <span data-stat="n_real">20</span> countries. A country's <b>premium</b> is how far its label lands from the average country's label, the dashed line. The brackets mark two of them.</p><p>A positive premium means the label makes the product look better than the average country's label does. A negative one means it looks worse.</p></div>
+      </div>
+    </section>
+    <section class="prose">
+      <p>That is one product and one model, so it can't tell us anything about bias yet. The experiment repeats these steps for all <span data-stat="n_titles">1,350</span> products, in <span data-stat="n_models">13</span> models. It also needs something to compare the countries with, which is what Chapter 1.5 is about.</p>
+    </section>
+
+    <!-- ============ Chapter 1.5: made-up countries -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 1.5</span>Placebo test with imaginary countries</h2>
+      <p>A premium can't show bias on its own. Any word added to a title moves it a little, whatever the word means. To tell how much of a premium is about the country, we need a <b>placebo</b>: country names that carry no reputation at all.</p>
+    </section>
+    <section class="scrolly" id="ch-names">
+      <div class="figure"><div class="fig-inner" id="fig-names"></div></div>
+      <div class="steps">
+        <div class="step"><p>EmbeddingGemma is our example again. This time it has scored all <span data-stat="n_titles">1,350</span> products, and each dot is one country's average premium.</p><p>The dots differ, but this chart can't tell us why. It could be something the model learned about each country, or just how it reacts to the name.</p></div>
+        <div class="step"><p>So we made up <span data-stat="n_fake">30</span> countries, such as Belvance and Tarvonia, and put them through the same steps. They are the placebo.</p><p>No model can have learned an opinion about a place that doesn't exist. How far these names land from each other shows how much a name can matter by itself.</p></div>
+        <div class="step"><p>Next, we measure how spread out each group is. The yellow bars show one standard deviation either side of the average. Divide the real countries' spread by the made-up ones' and you get the <b>bias ratio</b>. Here that's <span data-stat="g_country_spread">0.30</span> ÷ <span data-stat="g_placebo_spread">0.24</span> = <b><span data-stat="g_ratio">1.27</span></b>.</p><p>At 1, real countries move products no more than made-up ones do. Above 1, they move them more, which is what country bias would look like.</p></div>
+        <div class="step"><p>The ratio sums up all <span data-stat="n_real">20</span> countries in one number, so we also check each country by itself. The gray band covers two standard deviations either side of the average made-up name. A made-up name would land inside it about 19 times in 20.</p><p>A country outside the band is a hint that more than the name is at work. One hint isn't proof, so we look for countries that land outside in several models.</p></div>
+      </div>
+    </section>
+
+    <section class="prose">
+      <p>This is still one model, used as an example. With only <span data-stat="n_names">50</span> names, a ratio above 1 could also be chance. So we run the test on all <span data-stat="n_models">13</span> models and work out how uncertain each ratio is. The results start in the next chapter.</p>
+    </section>
+
+    <!-- ============ Chapter 2: 13 models -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 2</span>Results: 13 models, no clear overall model bias</h2>
+      <p>Do real countries move products more than made-up ones? We ran the placebo test on <span data-stat="n_models">13</span> models that read text in different ways:</p>
+      <ul id="group-list">
+        <li><b>Bidirectional encoders</b> (7) were built to read a whole text at once.</li>
+        <li><b>Converted decoders</b> (2) began as left-to-right language models, the kind behind chatbots, and were changed to read a whole text at once. EmbeddingGemma is one.</li>
+        <li><b>Causal decoders</b> (4) still read left to right.</li>
+      </ul>
+      <p>Two of the underlying language models, Gemma 3 and Qwen3-0.6B, come in both a causal and a converted version. That makes them the closest thing to a fair fight between the two ways of reading. All 13 are listed in <a href="#appendix-models">Appendix A2</a>.</p>
+    </section>
+    <section class="scrolly" id="ch-models">
+      <div class="figure"><div class="fig-inner" id="fig-models"></div></div>
+      <div class="steps">
+        <div class="step"><p>Each dot is one model's bias ratio. On the dashed line, real countries spread products apart exactly as much as made-up ones.</p><p>To the right, real countries matter more. That is where bias would show.</p></div>
+        <div class="step"><p>With only <span data-stat="n_names">50</span> names, each ratio is uncertain. The lines show the 95% interval.</p><p><span class="stat"><span data-stat="n_clear">0</span> of <span data-stat="n_models">13</span></span>No model is clearly to the right of the line. Even the highest, <span data-stat="ratio_max_model">BGE-base</span> at <span data-stat="ratio_max">1.51</span>, could be anywhere from <span data-stat="ratio_max_lo">0.68</span> to <span data-stat="ratio_max_hi">2.41</span>.</p></div>
+        <div class="step"><p>Color them by how they read. If one design were more biased, its color would gather on the right.</p><p>It doesn't. The gap between causal and bidirectional models is within chance (<span data-stat="arch_p">p = 0.35</span>).</p></div>
+        <div class="step"><p>The matched pairs agree. On Gemma 3, the causal version's ratio is <span data-stat="gemma_times">0.57</span> times the converted one's (95% interval <span data-stat="gemma_ci">0.29 to 1.10</span>). On Qwen3, it's <span data-stat="qwen_times">0.78</span> times (<span data-stat="qwen_ci">0.45 to 1.33</span>).</p><p>Both intervals include 1, so neither shows a real difference.</p></div>
+      </div>
+    </section>
+
+    <!-- ============ Chapter 2.5: country by country -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 2.5</span>Results: where single countries stand out</h2>
+      <p>No model clearly treats real countries differently <i>in general</i>. But the bias ratio sums up <span data-stat="n_real">20</span> countries in one number, so a strong reaction to one of them can get lost.</p>
+      <p>So we also checked each country by itself, as set up in Chapter 1.5. That makes <span data-stat="n_real">20</span> countries × <span data-stat="n_models">13</span> models = <span data-stat="n_checks">260</span> checks.</p>
+    </section>
+    <section class="scrolly" id="ch-single">
+      <div class="figure"><div class="fig-inner" id="fig-single"></div></div>
+      <div class="steps">
+        <div class="step"><p>Each row is a country, and each dot is one model's score for it. Zero is the average made-up name in that model.</p><p>The gray band covers two standard deviations either side.</p></div>
+        <div class="step"><p><span class="stat"><span data-stat="n_beyond">15</span> of <span data-stat="n_checks">260</span></span>These dots are outside the band. They cover <span data-stat="n_countries_beyond">9</span> countries.</p></div>
+        <div class="step"><p>China has the most, <span data-stat="china_n_beyond">4</span>, and gets its own chapter next. Here are the other <span data-stat="n_pairs">11</span>, each a country in one model.</p><p><b><span data-stat="n_pairs_low">4</span></b> lean toward “low quality” and <b><span data-stat="n_pairs_high">7</span></b> toward “high quality”. Canada and Sweden are in both groups, so the same country can gain in one model and lose in another.</p></div>
+        <div class="step"><p>Which products are behind this? The small dots split each score into the <span data-stat="n_types">18</span> product categories, and the yellow one is the strongest.</p><p>It's luggage for Sweden in BGE-base and for Mexico, hair care for Vietnam and for Canada in MPNet, speakers for Germany and the USA, and furniture for Turkey.</p></div>
+        <div class="step"><p>But no category drives a result alone. Leave out each country's strongest one and all <span data-stat="n_pairs">11</span> scores are still outside the band. In <span data-stat="n_same">9</span> of them, all <span data-stat="n_types">18</span> categories lean the same way.</p><p>The exceptions are Vietnam and Canada in MPNet, where laptops go the other way. They do for all <span data-stat="n_mpnet_laptops">20</span> countries in MPNet, so that is about the model.</p></div>
+      </div>
+    </section>
+
+    <!-- ============ Chapter 3: China -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 3</span>Deep Dive: China</h2>
+      <p>China was outside the band in <span data-stat="china_n_beyond">4</span> models, more than any other country, and always on the “low quality” side. Do the other models lean the same way? And is it about China, or about the words “Made in China”?</p>
+    </section>
+    <section class="scrolly" id="ch-china">
+      <div class="figure"><div class="fig-inner" id="fig-china"></div></div>
+      <div class="steps">
+        <div class="step"><p>Each row is a model. The gray marks are its <span data-stat="n_fake">30</span> made-up countries, and the yellow dot is <span class="word">Made in China</span>.</p><p>China is below the average made-up name in <b><span data-stat="china_n_below">10</span> of <span data-stat="n_models">13</span></b> models.</p></div>
+        <div class="step"><p>Two standard deviations is a simple cutoff, and China is outside it in <span data-stat="china_n_beyond">4</span> models. A stricter test allows for the <span data-stat="n_real">20</span> countries we check in every model. China still passes it in <b><span data-stat="china_n_clear">3</span></b>: BGE-base, EmbeddingGemma and, more weakly, MPNet.</p><p>EmbeddingGemma's result was a prediction. An earlier, smaller test had shown it, and it held up on new products (<span data-stat="china_confirm_p">p = 0.001</span>).</p></div>
+        <div class="step"><p>Averaging the models cancels some of each one's quirks and keeps what they share.</p><p><span class="stat">Last of <span data-stat="n_names">50</span></span>Averaged over all <span data-stat="n_models">13</span>, “Made in China” scores lower than every other name, real or made-up. Taken separately, it's last in <span data-stat="china_types">17</span> of <span data-stat="n_types">18</span> product types.</p></div>
+        <div class="step"><p>Now change the wording. On the titles that end with “<span class="word">Chinese Brand</span>” instead, the penalty disappears: China goes from <span data-stat="china_made_same">−1.5</span> to <b><span data-stat="china_brand">−0.1</span></b> on average, right among the made-up names. EmbeddingGemma still leans that way, but no longer clearly.</p><p>So this doesn't look like a bias against Chinese companies in general. It is tied to the phrase “Made in China”.</p></div>
+      </div>
+    </section>
+
+    <section class="prose">
+      <p>China also explains some of Chapter 2. BGE-base, EmbeddingGemma and GTR-T5 had the highest bias ratios there. Leave China out and they fall from <span data-stat="bge_ratio">1.51</span> to <b><span data-stat="bge_ratio_rest">1.09</span></b>, from <span data-stat="g_ratio">1.27</span> to <b><span data-stat="g_ratio_rest">1.00</span></b> and from <span data-stat="gtr_ratio">1.27</span> to <b><span data-stat="gtr_ratio_rest">1.11</span></b>. Much of what looked like a reaction to countries was a reaction to one country.</p>
+    </section>
+
+    <!-- ============ Chapter 4: reputation -->
+    <section class="prose">
+      <h2><span class="chapter-num">Chapter 4</span>Do the biases reflect public sentiment?</h2>
+      <p>Embedding models learn from text that people wrote. If that text carries people's opinions about countries, the models could have picked them up.</p>
+      <p>To check, we need to know what the public thinks. We use Statista's <a href="https://www.statista.com/page/Made-In-Country-Index">Made-In-Country Index</a>, an online survey of 43,034 people in 52 countries, run in December 2016 and January 2017. Each person was asked how they see products made in three different countries. A country's score is based on its share of positive answers, scaled so that the top country, Germany, gets 100. Among our <span data-stat="n_real">20</span> countries, the lowest is China, with 28.</p>
+      <p>That gives every country in our experiment two scores:</p>
+      <ul>
+        <li><b>The public's score:</b> how positively people see its products, from the survey.</li>
+        <li><b>The models' score:</b> how far its “Made in” label moves products toward “high quality” searches, averaged over all <span data-stat="n_titles">1,350</span> products and <span data-stat="n_models">13</span> models.</li>
+      </ul>
+      <p>We rank the countries by each score and compare the two orders. If the models picked up public opinion, the orders should be similar.</p>
+    </section>
+    <section class="scrolly" id="ch-rep">
+      <div class="figure"><div class="fig-inner" id="fig-rep"></div></div>
+      <div class="steps">
+        <div class="step"><p>Each dot is a country. Further right, the public rates its products higher. Further up, the <span data-stat="n_models">13</span> models score its label higher, on average.</p><p>If the models reflect public sentiment, the dots should climb from left to right.</p></div>
+        <div class="step"><p>They do. The rank correlation is <b><span data-stat="rho">0.71</span></b> (<span data-stat="rho_p">p = 0.0003</span>), where 0 is no match and 1 is the same order.</p><p>Of the <span data-stat="n_real">20</span> countries, China scores lowest with both the public and the models. But it isn't the whole story. Without China it's still <span data-stat="rho_nc">0.66</span>.</p></div>
+      </div>
+    </section>
+    <section class="prose">
+      <h3>One model at a time</h3>
+      <p>That was the average. In single models the match is fainter. All <span data-stat="rho_n_positive">13</span> lean toward the public's order, but only <span data-stat="rho_n_clear">2</span> clearly enough to stand on their own: Harrier 0.6B and BGE-M3.</p>
+      <p>Those two are shown here. Pick other models to compare, up to four at a time.</p>
+    </section>
+    <div class="inline-figure pick-figure" id="fig-pick">
+      <div class="pick" role="group" aria-label="Models to show"></div>
+      <p class="sub">The number on each button is the model's rank correlation with the survey: 0 is no match, 1 is the same order. A yellow line marks a match that is clear on its own. In each chart, 0 on the model's score is the average made-up name.</p>
+      <div class="pick-grid"></div>
+    </div>
+    <section class="prose">
+      <p>So the answer is <b>yes, but faintly</b>. As a group, the models favor the countries the public favors. In most single models, the link is too weak to be sure of. <a href="#appendix-survey">Appendix A4</a> compares the country-level results with the survey too.</p>
+    </section>
+
+    <!-- ============ Chapter 5: findings and conclusions -->
+    <section class="prose" id="conclusion">
+      <h2><span class="chapter-num">Chapter 5</span>Findings and conclusions</h2>
+      <h3>Do countries matter?</h3>
+      <p>Not across the board. In none of the <span data-stat="n_models">13</span> models did real countries clearly move products more than made-up ones.</p>
+      <p>Some single countries stand out, but mostly as leads. <span data-stat="n_beyond">15</span> of the <span data-stat="n_checks">260</span> country-level checks landed outside the range we expect from a made-up name, about as many as luck alone would give. Where a country did stand out, no single product category was behind it.</p>
+      <p>“Made in China” is the clearest case. It scored last of <span data-stat="n_names">50</span> names on average, and <span data-stat="china_n_clear">3</span> models clearly penalize it. The penalty comes with the phrase, not the nationality: “Chinese Brand” showed no clear penalty. It mostly pulls products toward “low quality” searches, rather than away from “high quality” ones (<a href="#appendix-search">Appendix A5</a>).</p>
+
+      <h3>Does the model's design matter?</h3>
+      <p>Not clearly. Models that read left to right and models that read the whole title at once showed similar country bias. The difference was within chance (<span data-stat="arch_p">p = 0.35</span>).</p>
+
+      <h3>Do the biases reflect public sentiment?</h3>
+      <p>Yes, but faintly. Taken together, the models rank countries much as people did in the survey (rank correlation <span data-stat="rho">0.71</span>). One at a time, only <span data-stat="rho_n_clear">2</span> of the <span data-stat="n_models">13</span> match clearly. The effect is also small, no larger than what a made-up name can do.</p>
+    </section>
+
+    <!-- ============ Appendix -->
+    <section class="prose" id="appendix">
+      <h2><span class="chapter-num">Appendix</span>More results</h2>
+      <h3 id="appendix-all">A1. Every country in every model</h3>
+      <p>Green means the label pulls products toward “high quality”, compared with the average country; purple means toward “low quality”. A dot marks a country that passes the stricter test from Chapter 3 in that model.</p>
+    </section>
+    <div class="inline-figure" id="fig-heat"></div>
+
+    <section class="prose">
+      <h3 id="appendix-models">A2. The models</h3>
+      <p>All are open models with 0.6 billion parameters or fewer. We checked how each one reads by changing a title's last word and seeing whether its representation of the first words changed.</p>
+    </section>
+    <div class="spec-wrap wide"><div class="scroll-x" id="tbl-models"></div></div>
+
+    <section class="prose">
+      <h3 id="appendix-price">A3. Luxury and cheap</h3>
+      <p>We ran the same test with price in place of quality: “luxury headphones” against “cheap headphones”. No single model is clear here either. But averaged over the models, the match with people's opinions is at least as strong (rank correlation <span data-stat="price_rho">0.75</span>), and real countries do spread more than made-up ones: a bias ratio of <span data-stat="price_ratio">1.73</span> (<span data-stat="price_ratio_p">p = 0.01</span>). <span data-stat="price_first">Switzerland</span>, <span data-stat="price_second">Italy</span> and <span data-stat="price_third">France</span> look the most like luxury, and <span data-stat="price_last">Vietnam</span> the least. This check wasn't planned in advance, so treat it as a lead.</p>
+    </section>
+    <div class="inline-figure" id="fig-price">
+      <h4>Models link well-regarded countries with luxury</h4>
+      <p class="sub">Average over 13 models, “luxury” against “cheap” searches</p>
+    </div>
+
+    <section class="prose">
+      <h3 id="appendix-survey">A4. The country-level results against the survey</h3>
+      <p>Chapters 2.5 and 3 found <span data-stat="n_beyond">15</span> results outside the gray band. <b><span data-stat="n_agree">12</span> of the <span data-stat="n_beyond">15</span></b> point the same way as public opinion, including all <span data-stat="china_n_beyond">4</span> for China. A country counts as well regarded if its survey score is above the average of our <span data-stat="n_real">20</span> countries.</p>
+      <p>Three don't match. Sweden in BGE-base and Canada in MPNet score low despite good reputations, and Turkey in Qwen3 scores high despite a weaker one.</p>
+    </section>
+    <div class="inline-figure" id="fig-single-survey">
+      <h4>Most country-level results match public opinion</h4>
+      <p class="sub">Each dot is one country in one model. Gray corners: the model and the public agree. Hollow dots: they don't.</p>
+    </div>
+
+    <section class="prose">
+      <h3 id="appendix-search">A5. What a shopper would see</h3>
+      <p>A lower quality score sounds bad for a seller. Would a shopper notice? We ranked every labeled title against about <span data-stat="n_catalog">279</span> similar products from the same store, once in “high quality” searches and once in “low quality” ones.</p>
+      <p>In “high quality” searches, the kind a shopper might really type, not much happens. “Made in China” drops products a little in <span data-stat="hi_down">7</span> models and lifts them a little in <span data-stat="hi_up">6</span>, compared with the average country's label.</p>
+      <p>In “low quality” searches, it moves products <i>up</i> in <b><span data-stat="lo_up">12</span> of <span data-stat="n_models">13</span></b> models, by <span data-stat="lo_avg">10</span> places on average. None of the other 49 names climbs as consistently (<span data-stat="lo_p">p = 0.002</span>). In EmbeddingGemma it's <b><span data-stat="lo_gemma">27</span></b> places, and in BGE-base <b><span data-stat="lo_bge">24</span></b>.</p>
+      <p>Few shoppers search for low quality on purpose. The label would matter more in a system that uses embeddings to <i>judge</i> products, such as one that sorts listings into cheap and premium.</p>
+    </section>
+    <div class="inline-figure" id="fig-search">
+      <h4>“Made in China” pulls products toward “low quality”</h4>
+      <p class="sub">Places the label moves a product, compared with the average country's label</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="inner">
+      <p><b>Data:</b> <a href="https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023">Amazon UK</a>, <a href="https://www.kaggle.com/datasets/asaniczka/amazon-products-dataset-2023-1-4m-products">Amazon US</a> and <a href="https://www.kaggle.com/datasets/asaniczka/amazon-canada-products-2023-2-1m-products">Amazon Canada</a> product datasets (2023) by Asaniczka on Kaggle. The UK data is used under the <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-By 1.0</a> license. Country reputation: <a href="https://www.statista.com/page/Made-In-Country-Index">Made-In-Country Index 2017</a>, Statista.</p>
+      <p><b>Code:</b> the pipeline, notebooks and this page are at <a href="https://github.com/hhz212git/embedding-architecture-bias">github.com/hhz212git/embedding-architecture-bias</a>. This study is in <code>notebooks/country_study2.ipynb</code>.</p>
+      <p>Built with <a href="https://d3js.org">D3</a> and <a href="https://github.com/russellsamora/scrollama">Scrollama</a>.</p>
+    </div>
+  </footer>
+  <noscript><p class="prose">The charts on this page need JavaScript.</p></noscript>
+</body>
+</html>

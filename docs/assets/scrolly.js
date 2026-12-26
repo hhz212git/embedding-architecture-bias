@@ -7,16 +7,32 @@ export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: r
 export function scrolly(section, onStep, { offset = 0.6 } = {}) {
   const steps = [...section.querySelectorAll(".step")];
   const scroller = scrollama();
-  scroller.setup({ step: steps, offset }).onStepEnter(({ index, direction }) => {
+  let active = -1;
+  const activate = (index, direction) => {
+    active = index;
     steps.forEach((s, i) => s.classList.toggle("is-active", i === index));
     onStep(index, direction);
-  });
+  };
+  scroller.setup({ step: steps, offset }).onStepEnter(({ index, direction }) => activate(index, direction));
+  // A quick scroll can jump a card past the trigger line without setting it off. Once scrolling stops, if the
+  // active card is off screen and another is on it, switch to that one.
+  let timer;
+  window.addEventListener("scroll", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const H = window.innerHeight, box = steps.map((s) => s.getBoundingClientRect());
+      const seen = (b) => b && b.bottom > 90 && b.top < H * offset;
+      if (seen(box[active])) return;
+      const next = box.findIndex(seen);
+      if (next >= 0 && next !== active) activate(next, next > active ? "down" : "up");
+    }, 120);
+  }, { passive: true });
   return scroller;
 }
 
-/** Replace every <span data-stat="key"> with stats[key]. */
-export function fillStats(stats) {
-  document.querySelectorAll("[data-stat]").forEach((el) => {
+/** Replace every <span data-stat="key"> in `root` with stats[key]. */
+export function fillStats(stats, root = document) {
+  root.querySelectorAll("[data-stat]").forEach((el) => {
     const v = stats[el.dataset.stat];
     if (v !== undefined) el.textContent = v;
   });

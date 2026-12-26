@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Embedding Bias Studies</title>
-  <meta name="description" content="Experiments on how the architecture of an embedding model, causal or bidirectional, changes where a product lands in embedding space. Told as scrolling data stories built on real Amazon product titles.">
+  <meta name="description" content="Experiments on what moves a product in embedding space when nothing about the product has changed: the order of its words, or the country on its label. Told as scrolling data stories built on real Amazon product titles.">
   <meta property="og:title" content="Embedding Bias Studies">
-  <meta property="og:description" content="Does the way an embedding model reads, left to right or all at once, change where a product lands?">
-  <link rel="stylesheet" href="assets/style.css">
+  <meta property="og:description" content="Small edits to a product title that shouldn't matter, and what embedding models make of them.">
+  <link rel="stylesheet" href="assets/style.css?v=2">
   <script type="module" src="assets/site.js"></script>
 </head>
 <body data-page="home" data-root="./">
@@ -20,8 +20,8 @@
   <main>
     <section class="hero home-hero">
       <span class="kicker">Embedding Bias Studies</span>
-      <h1>How a model reads shapes what it finds</h1>
-      <p class="dek">Search and recommendations run on embeddings: lists of numbers that place each product at a point in space. These studies test whether the way an embedding model reads, left to right or all at once, changes where a product lands.</p>
+      <h1>The hidden biases of embedding models</h1>
+      <p class="dek">Search and recommendations run on embeddings: lists of numbers that place each product at a point in space. These studies make small edits to real product titles, ones that shouldn't matter, and test whether they change where a product lands.</p>
       <p class="byline">By Howard Zhang</p>
     </section>
 
@@ -29,7 +29,8 @@
       <h2>The question</h2>
       <p>Many of today's strongest embedding models are built from large language models, the kind behind chatbots. Some keep the chatbot's way of reading: strictly left to right, with each word understood only in light of the words before it. These are <b>causal</b> models. Others are rebuilt to read the whole text at once. These are <b>bidirectional</b> models.</p>
       <p>If the way a model reads leaves a mark on its embeddings, the same product can land in a different place depending on how its title happens to be written. It would then show up in different searches and next to different products, though nothing about the product changed.</p>
-      <p>Each study takes one edit that shouldn't change what a product is, applies it to real listings, and measures how far a causal and a bidirectional model move the product.</p>
+      <p>Reading isn't the only thing that can leave a mark. Models learn from text that people wrote, so they can also pick up what people assume, such as which countries make good products.</p>
+      <p>Each study takes one edit that shouldn't change what a product is or how good it is, applies it to real listings, and measures how far causal and bidirectional models move the product.</p>
     </section>
 
     <section class="prose">
@@ -40,6 +41,12 @@
           <h3>Gendered Word Order Study</h3>
           <p class="q">Move one gendered word, such as <i>Mens</i> or <i>Women's</i>, from the front of a product title to the end. Does the product move?</p>
           <p class="finding"><span class="big" data-stat="ratio">3.3×</span><span>The causal model moved titles about <span data-stat="ratio">3.3×</span> as far as the bidirectional one, and further on <span data-stat="share_q_larger">94%</span> of <span data-stat="n_titles">404</span> titles.</span></p>
+          <span class="more">Read the study →</span>
+        </a>
+        <a class="card study-card" href="country-nationality-bias/">
+          <span class="kicker">Study 2</span>
+          <h3>Country/Nationality Bias Study</h3>
+          <p class="q">Add “Made in Germany” or “Made in China” to the end of a product title. Does the product look any better or worse?</p>
           <span class="more">Read the study →</span>
         </a>
         <div class="card soon">
@@ -54,14 +61,14 @@
 
   <footer>
     <div class="inner">
-      <p><b>Data:</b> <a href="https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023">Amazon UK Products Dataset 2023</a> by Asaniczka on Kaggle, used under the <a href="https://opendatacommons.org/licenses/by/1-0/">Open Data Commons Attribution License (ODC-By 1.0)</a>.</p>
+      <p><b>Data:</b> <a href="https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023">Amazon UK Products Dataset 2023</a> by Asaniczka on Kaggle, used under the <a href="https://opendatacommons.org/licenses/by/1-0/">Open Data Commons Attribution License (ODC-By 1.0)</a>. Study 2 also uses the same author's <a href="https://www.kaggle.com/datasets/asaniczka/amazon-products-dataset-2023-1-4m-products">US</a> and <a href="https://www.kaggle.com/datasets/asaniczka/amazon-canada-products-2023-2-1m-products">Canada</a> datasets.</p>
       <p><b>Code:</b> the pipeline, notebooks and this site are at <a href="https://github.com/hhz212git/embedding-architecture-bias">github.com/hhz212git/embedding-architecture-bias</a>.</p>
     </div>
   </footer>
 
   <script type="module">
-    // Fill the study card's numbers from the study's own results file.
-    import { fillStats } from "./assets/scrolly.js";
+    // Fill the first study card's numbers from that study's own results file.
+    import { fillStats } from "./assets/scrolly.js?v=2";
     fetch("gendered-word-order/data/move.json")
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((d) => fillStats(d.stats))

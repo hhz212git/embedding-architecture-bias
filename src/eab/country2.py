@@ -458,6 +458,7 @@ class Results:
     score["made_in"][axis]: every title. score["nationality"][axis]: the titles with the second wording.
     pairs: quality premium per search pair, [model, title, label, pair]. shift: places moved up in the
     high-quality searches (mean over the + quality searches), against the catalog of the same store and type.
+    shift_low: the same for the low-quality searches.
     """
     models: list
     seeds: pd.DataFrame
@@ -467,6 +468,7 @@ class Results:
     pairs: np.ndarray
     shift: np.ndarray
     n_catalog: float
+    shift_low: np.ndarray | None = None
 
     @property
     def is_country(self) -> np.ndarray:
@@ -505,13 +507,14 @@ def _score_store(D: Design, market: str, X: np.ndarray, Q: np.ndarray) -> dict:
     out = {(w, a): np.full((len(S), L), np.nan, np.float32) for w in WORDINGS for a in AXES}
     out["pairs"] = np.full((len(S), L, n_pairs), np.nan, np.float32)
     out["shift"] = np.full((len(S), L), np.nan, np.float32)
+    out["shift_low"] = np.full((len(S), L), np.nan, np.float32)
     qtype = D.queries["type"].to_numpy()
     for t in D.types:
         q = D.queries[qtype == t]
         Qt = Q[qtype == t].T
         csims = X[cat0 + np.flatnonzero((C["type"] == t).to_numpy())] @ Qt
-        good = ((q["axis"] == "quality") & (q["pole"] == "+")).to_numpy()
-        ranked = np.sort(csims[:, good], axis=0)
+        sides = {k: ((q["axis"] == "quality") & (q["pole"] == pole)).to_numpy() for k, pole in (("shift", "+"), ("shift_low", "-"))}
+        ranked = {k: np.sort(csims[:, side], axis=0) for k, side in sides.items()}
         scale = {a: _axis(csims, q, a).std(ddof=1) for a in AXES}
         pscale = [_axis(csims, q, "quality", i).std(ddof=1) for i in range(n_pairs)]
         for i in np.flatnonzero((S["type"] == t).to_numpy()):
@@ -524,9 +527,10 @@ def _score_store(D: Design, market: str, X: np.ndarray, Q: np.ndarray) -> dict:
                     out["nationality", a][i] = (_axis(sims[1 + L:], q, a) - base) / scale[a]
             for p in range(n_pairs):
                 out["pairs"][i, :, p] = (_axis(made, q, "quality", p) - _axis(plain, q, "quality", p)) / pscale[p]
-            above = np.stack([len(ranked) - np.searchsorted(ranked[:, j], sims[:1 + L, g], side="right")
-                              for j, g in enumerate(np.flatnonzero(good))], axis=1)
-            out["shift"][i] = (above[0] - above[1:]).mean(axis=1)
+            for k, side in sides.items():
+                above = np.stack([len(csims) - np.searchsorted(ranked[k][:, j], sims[:1 + L, g], side="right")
+                                  for j, g in enumerate(np.flatnonzero(side))], axis=1)
+                out[k][i] = (above[0] - above[1:]).mean(axis=1)
     return out
 
 
@@ -571,7 +575,7 @@ def run(D: Design, models: list[str] | None = None, device: str | None = None, r
     score = {w: {a: np.stack([p[w, a][nat] if w == "nationality" else p[w, a] for p in parts]) for a in AXES} for w in WORDINGS}
     return Results(done, D.seeds.reset_index(drop=True), D.seeds[nat].reset_index(drop=True), D.labels, score,
                    np.stack([p["pairs"] for p in parts]), np.stack([p["shift"] for p in parts]),
-                   float(D.catalog.groupby(["market", "type"]).size().mean()))
+                   float(D.catalog.groupby(["market", "type"]).size().mean()), np.stack([p["shift_low"] for p in parts]))
 
 
 def save_design(D: Design, root: str | Path | None = None) -> Path:
@@ -580,6 +584,16 @@ def save_design(D: Design, root: str | Path | None = None) -> Path:
     for name in ("seeds", "catalog", "queries", "labels"):
         getattr(D, name).to_csv(d / f"{name}.csv", index=False)
     return d
+
+
+def load_design(root: str | Path | None = None) -> Design:
+    """The design save_design() wrote, so results can be rebuilt from the cache without the raw data or a model."""
+    d = cache_dir(root)
+    if not (d / "seeds.csv").exists():
+        raise FileNotFoundError(f"No saved design in {d}. Run notebooks/country_study2.ipynb first.")
+    S, C = (pd.read_csv(d / f"{n}.csv", dtype={"item_id": str}, keep_default_na=False) for n in ("seeds", "catalog"))
+    Q, L = (pd.read_csv(d / f"{n}.csv", keep_default_na=False) for n in ("queries", "labels"))
+    return Design(S, C, Q, L, {t: TYPES[t] for t in dict.fromkeys(S["type"])})
 
 
 # ---------------------------------------------------------------- statistics
@@ -861,6 +875,68 @@ def first_study_checks(R: Results) -> pd.DataFrame:
     T = pd.DataFrame(rows, columns=["claim", "model", "premium", "z_placebo", "p"])
     T["p_holm"] = holm(T["p"])
     return T
+
+
+# ---------------------------------------------------------------- all models together
+# One model's reaction to a name is partly a quirk of that model. Averaging over models lets the quirks
+# cancel and keeps what they share. These were added after the model-by-model results were known, so they
+# are exploratory. p-values here come from comparing names, not models, so models that resemble each other
+# don't make them look stronger than they are.
+
+def name_units(values: np.ndarray, country: np.ndarray) -> np.ndarray:
+    """[..., label] in name units: 0 = the average invented country, 1 = one SD of the invented countries."""
+    q = values[..., ~country]
+    return (values - q.mean(axis=-1, keepdims=True)) / q.std(axis=-1, ddof=1, keepdims=True)
+
+
+def shared_table(R: Results, axis: str = "quality", wording: str = "made_in", titles: np.ndarray | None = None) -> pd.DataFrame:
+    """Per label: its premium in name units, averaged over the models, best first. `rank` counts all 50 names;
+    p asks whether an invented country would land that far out. `titles`: use only these (a boolean mask)."""
+    P = R.premium(axis, wording)
+    P = P if titles is None else P[:, titles]
+    a = name_units(P.mean(axis=1), R.is_country).mean(axis=0)
+    _, p = _vs_placebo(a, R.is_country)
+    T = R.labels[["label", "kind"]].assign(value=a, p=p, reputation=R.labels["label"].map(REPUTATION))
+    T = T.sort_values("value", ascending=False).reset_index(drop=True)
+    T.insert(0, "rank", np.arange(1, len(T) + 1))
+    return T.set_index("label")
+
+
+def shared_checks(R: Results, axis: str = "quality", wording: str = "made_in", n_perm: int = 20000, seed: int = 0) -> pd.Series:
+    """The two overall questions asked of the average over models: do real countries spread more than invented
+    ones, and do they follow the survey (with and without China, so one country can't make the result)?"""
+    rng = np.random.default_rng(seed)
+    T = shared_table(R, axis, wording).loc[R.labels["label"]]
+    a, c = T["value"].to_numpy(), R.is_country
+    s, p = _spreads(a, c)
+    rep, no_china = T["reputation"].to_numpy(float), c & (T.index != "China")
+    r, pr = _spearman_p(a[c], rep[c], n_perm, rng)
+    r2, pr2 = _spearman_p(a[no_china], rep[no_china], n_perm, rng)
+    return pd.Series({"bias_ratio": s / p, "bias_p": _ratio_p(a, c, n_perm, rng), "reputation": r, "reputation_p": pr,
+                      "reputation_no_china": r2, "reputation_no_china_p": pr2}, name="average over models")
+
+
+def wording_change(R: Results, axis: str = "quality") -> pd.DataFrame:
+    """Per country: its average in name units as "Made in Japan" and as "Japanese Brand", on the same titles, and
+    whether the difference is larger than invented names show between the two wordings."""
+    keep, c = R.seeds["nationality"].to_numpy(), R.is_country
+    a = name_units(R.premium(axis, "made_in")[:, keep].mean(axis=1), c).mean(axis=0)
+    b = name_units(R.premium(axis, "nationality").mean(axis=1), c).mean(axis=0)
+    z, p = _vs_placebo(a - b, c)
+    T = R.labels[["label"]].assign(made_in=a, nationality=b, difference=a - b, z_placebo=z, p=p)[c]
+    T["p_holm"] = holm(T["p"])
+    return T.set_index("label").sort_values("difference")
+
+
+def places_table(R: Results, label: str = "China") -> pd.DataFrame:
+    """Per model: places the label moves a product up in high-quality and in low-quality searches, compared with
+    the average real country's label. z: against the invented countries, as elsewhere."""
+    c, j = R.is_country, R.at(label)
+    out = {}
+    for k, x in (("high", R.shift), ("low", R.shift_low)):
+        m = x.mean(axis=1)
+        out[k], out[f"{k}_z"] = m[:, j] - m[:, c].mean(axis=1), _vs_placebo(m, c)[0][:, j]
+    return pd.DataFrame(out, index=pd.Index(R.models, name="model"))
 
 
 def type_table(R: Results, model: str | None = None, axis: str = "quality") -> pd.DataFrame:

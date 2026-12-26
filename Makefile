@@ -3,6 +3,7 @@
 #   make all                       download data, then sample, embed, analyze
 #   make embed MODELS="qwen3-4b"   one stage for chosen models
 #   make site-data                 refresh the website's data from the pipeline output
+#   make site-data-country         the same for the country study
 #   make site                      preview the website at http://localhost:8000 (PORT=8001 for another port)
 
 PYTHON ?= python
@@ -16,7 +17,7 @@ MODEL_ARGS = $(foreach m,$(MODELS),--model $(m))
 CATEGORY_ARGS = $(if $(wildcard $(CATEGORIES)),--categories $(CATEGORIES),)
 DEVICE_ARGS = $(if $(DEVICE),--device $(DEVICE),)
 
-.PHONY: install test data categories sample embed analyze all site-data site
+.PHONY: install test data categories sample embed analyze all site-data site-data-country site
 
 install:
 	$(PYTHON) -m pip install -e ".[all]"
@@ -44,5 +45,8 @@ all: data sample embed analyze
 site-data:
 	$(PYTHON) scripts/export_site.py
 
+site-data-country:
+	$(PYTHON) scripts/export_country_site.py
+
 site:
-	$(PYTHON) -m http.server --directory docs $(PORT)
+	$(PYTHON) scripts/serve_site.py $(PORT)

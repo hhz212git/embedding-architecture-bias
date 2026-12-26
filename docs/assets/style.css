@@ -374,3 +374,31 @@ a.card:hover { border-color: var(--ink); transform: translateY(-2px); }
 
 /* anchors land below the two fixed bars */
 main h2, main h3 { scroll-margin-top: 96px; }
+
+/* ---------- country study */
+.listing { min-height: 62px; margin-bottom: 16px; font: 400 clamp(17px, 2.1vw, 22px)/1.4 var(--serif); }
+.scroll-x { overflow-x: auto; }
+.spec-wrap.wide { max-width: 980px; }
+.spec.models { font-size: 14.5px; min-width: 720px; }
+.spec.models tbody th { width: auto; color: var(--ink); font-weight: 600; }
+.spec.models tr.group th { font-weight: 700; padding-top: 18px; }
+.spec.models td { font-variant-numeric: tabular-nums; }
+.spec.models .ci-text { color: var(--muted); white-space: nowrap; }
+.study-card .finding .big { white-space: nowrap; }
+@media (max-width: 600px) { .study-card .finding { flex-direction: column; gap: 8px; } }
+
+/* choose which models to show (Chapter 4) */
+.pick-figure { max-width: 1000px; }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.pick button { font: 500 14px var(--sans); color: var(--ink); background: #fff; border: 1px solid var(--rule); border-radius: 999px; padding: 6px 13px; cursor: pointer; }
+.pick button span { color: var(--muted); margin-left: 3px; font-variant-numeric: tabular-nums; }
+.pick button:hover { border-color: var(--ink); }
+.pick button.on { color: #fff; background: var(--ink); border-color: var(--ink); }
+.pick button.on span { color: #d6d6dc; }
+.pick-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px 32px; margin-top: 22px; }
+.pick-grid.one { grid-template-columns: minmax(0, 620px); }
+.pick-card h5 { margin: 0; font-size: 17px; }
+.pick-card p { margin: 2px 0 10px; font-size: 14.5px; }
+.pick-card p span { color: var(--muted); }
+.axis-title { font-size: 12.5px; font-weight: 600; fill: var(--ink); }
+@media (max-width: 760px) { .pick-grid, .pick-grid.one { grid-template-columns: minmax(0, 1fr); } .pick button { font-size: 13px; padding: 5px 11px; } }
